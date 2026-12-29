@@ -6277,8 +6277,13 @@ exactly as before.
   `concurrency` above 1 the recommendations of each command are attached, and its asks advanced, as soon as that command
   returns an accepted reply, without waiting for the other commands of the round. The loop wakes early only for a
   change in its own workstream, not for the advisor's own dispatched, finished, failed and advanced writes or the
-  recommendations it attaches; the batch scan holds the engine lock for one ask at a time, not across the scan, so
-  each ask is judged at the state when its turn came and the attach still refuses a token that has moved on.
+  recommendations it attaches. An ask's token also covers the status of the items it depends on in other
+  workstreams, so such a dependency becoming done, dropped or shelved changes the ask without waking its advisor:
+  the refreshed ask is offered on the advisor's next `every` round, and nothing is lost. The batch scan holds the
+  engine lock for one ask at a time, not across the scan. It skips an ask already handed at its token on the
+  workstream index it already has, and rebuilds that index on the current state only before offering an ask, so
+  every offered ask is judged at the state when its turn came and the attach still refuses a token that has moved
+  on; an ask skipped on an older index whose token has since moved is offered on a later round.
 - **Loop health.** Each round with asks summarizes how many were attached, refused, dropped, questions dropped,
   omitted, timed out and skipped, and, when the advisor was reconfigured during the round, how many asks were
   re-offered after the reconfigure. An empty round, including the one the previous round's own writes wake, reports "no asks to advise" with

@@ -1237,8 +1237,9 @@ func advisorToken(ask AdvisorAsk, it *Item) string {
 //
 // The engine lock is held to find the eligible asks, and then for one ask at a time while it is rebuilt and its token
 // hashed, so a scan over many asks the advisor was already handed does not hold up every other reader and writer. An
-// ask is therefore judged at the state when its turn came, all at the one time the scan began; the token each carries
-// is what the attach checks, so an ask that moved on meanwhile is refused there rather than attached stale. A scan
+// offered ask is therefore judged at the state when its turn came, all at the one time the scan began; the token each
+// carries is what the attach checks, so an ask that moved on meanwhile is refused there rather than attached stale.
+// An ask skipped as already sent is judged on the index an earlier ask was built with (see advisorScanAsk). A scan
 // that finds the advisor reconfigured or removed meanwhile stops and returns the asks it has: the host's advance and
 // attach for them are refused as reconfigured.
 func (e *Engine) AdvisorBatch(ctx context.Context, actor, workstream, name string, limit int) (AdvisorBatch, error) {
@@ -1325,10 +1326,12 @@ func (e *Engine) advisorScanStart(ctx context.Context, actor, workstream, name s
 
 // advisorScanAsk rebuilds the ask of one flag under the engine lock and says whether the advisor is to be offered it.
 // current is false when the advisor was reconfigured or removed since the scan began. An ask no longer eligible is not
-// offered. The workstream index is kept while no event recorded since it was built could have changed it (see
-// advisorIndexWatermarks), so an ask, whether handed or skipped as already sent, costs no walk of the workstream or of
-// every flag while only other workstreams are written. The index is still rebuilt before the already-sent check when
-// this workstream changed, as that check compares the ask's token, which the index feeds.
+// offered. The already-sent and recheck-not-due skips are decided first, on the workstream index the previous ask was
+// built with, so an ask the advisor was already handed costs no walk of the workstream or of every flag however much
+// the engine was written meanwhile. Only an ask that is to be offered gets the index rebuilt, when an event has been
+// recorded since it was built, and is then built again and checked again on the current state, so every offer carries
+// the token the attach check derives. An ask skipped on the cached index whose token has moved meanwhile is offered on
+// a later round, when the scan that reaches it builds its index after the change.
 func (e *Engine) advisorScanAsk(scan *advisorScan, id string) (ask AdvisorAsk, offered, current bool) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -1340,23 +1343,48 @@ func (e *Engine) advisorScanAsk(scan *advisorScan, id string) (ask AdvisorAsk, o
 	if f == nil || !e.state.advisorEligible(scan.workstream, f, scan.now) {
 		return AdvisorAsk{}, false, true
 	}
-	if scan.idx == nil || !e.advisorIndexes.current(scan.workstream, scan.idxSeq, e.lastSeqLocked()) {
-		scan.idx, scan.idxSeq = e.state.advisorIndex(scan.workstream), e.lastSeqLocked()
+	tip := e.lastSeqLocked()
+	if scan.idx == nil {
+		scan.idx, scan.idxSeq = e.state.advisorIndex(scan.workstream), tip
 	}
-	ask = e.state.advisorAsk(scan.idx, scan.workstream, f, scan.now)
-	mark, marked := ws.advisorSent[scan.name][f.ID]
-	ask.Delivery = mark.deliveries[ask.Token] + 1
-	if marked && mark.token == ask.Token {
-		if scan.recheck == 0 || scan.now.Sub(mark.at) < scan.recheck {
+	ask, offered = e.advisorScanOffer(scan, ws, f)
+	if !offered {
+		return AdvisorAsk{}, false, true
+	}
+	if scan.idxSeq != tip {
+		scan.idx, scan.idxSeq = e.state.advisorIndex(scan.workstream), tip
+		if ask, offered = e.advisorScanOffer(scan, ws, f); !offered {
 			return AdvisorAsk{}, false, true
 		}
-		ask.Recheck = true
 	}
-	ask.Retry = marked && !ask.Recheck && mark.dispatched == ask.Token
 	if ask.ProposalSeq > 0 {
 		ask.ProposalAt = e.eventTime(ask.ProposalSeq)
 	}
 	return ask, true, true
+}
+
+// advisorScanOffer builds the ask of f on the scan's index and says whether it is to be offered: it is not when the
+// advisor was already handed it at that token and its recheck interval has not passed. The caller holds e.mu.
+func (e *Engine) advisorScanOffer(scan *advisorScan, ws *Workstream, f *Flag) (AdvisorAsk, bool) {
+	ask := e.state.advisorAsk(scan.idx, scan.workstream, f, scan.now)
+	mark, marked := ws.advisorSent[scan.name][f.ID]
+	ask.Delivery = mark.deliveries[ask.Token] + 1
+	if marked && mark.token == ask.Token {
+		if scan.recheck == 0 || scan.now.Sub(mark.at) < scan.recheck {
+			return AdvisorAsk{}, false
+		}
+		ask.Recheck = true
+	}
+	ask.Retry = marked && !ask.Recheck && mark.dispatched == ask.Token
+	return ask, true
+}
+
+// lastSeqLocked is the last recorded event's seq, or 0. The caller holds e.mu.
+func (e *Engine) lastSeqLocked() int64 {
+	if len(e.events) == 0 {
+		return 0
+	}
+	return e.events[len(e.events)-1].Seq
 }
 
 func (e *Engine) eventTime(seq int64) time.Time {

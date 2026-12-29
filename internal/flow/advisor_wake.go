@@ -10,6 +10,11 @@ type advisorWakeKey struct{ workstream, advisor string }
 // open for the advisor's own bookkeeping (what it records as dispatched, finished, failed or advanced, and the
 // recommendations it attaches) and for changes in other workstreams, so an advisor does not run a round, and rebuild
 // its asks, for writes of its own or of a workstream it does not serve.
+//
+// An ask's token also hashes the status of the items it depends on in other workstreams (see advisorRelated), so such
+// a dependency becoming done, dropped or shelved changes the ask without closing this channel. The delay is bounded:
+// the refreshed ask is offered on the advisor's next `every` round, and nothing is lost. Waking for it would need a
+// reverse lookup, on every event, of the workstreams whose asks depend on the changed item.
 func (e *Engine) AdvisorChanged(workstream, advisor string) <-chan struct{} {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -26,7 +31,9 @@ func (e *Engine) AdvisorChanged(workstream, advisor string) <-chan struct{} {
 }
 
 // wakeAdvisors closes the wake channel of every stored advisor the stored event may give work, once the event is
-// applied. The caller holds e.mu.
+// applied: one in its own workstream, or one whose workstream cannot be told. A status change of an item in another
+// workstream that an ask depends on wakes no advisor; AdvisorChanged says why that delay is bounded. The caller holds
+// e.mu.
 func (e *Engine) wakeAdvisors(ev Event) {
 	if len(e.advisorWake) == 0 {
 		return
