@@ -509,6 +509,12 @@ restore a pre-upgrade backup before starting the older binary, losing subsequent
 stops new `flag_resolved` records of `no_recommendation_in_time` but does not make the log readable by an older
 binary.
 
+A stored advisor wakes early only for changes in its own workstream, not for its own `advisor_dispatched`,
+`advisor_finished`, `advisor_failed` and `advisor_advanced` writes or the recommendations it attaches. A successful
+round that read a full `batch`·`concurrency` asks starts the next round a second later instead of waiting out `every`,
+so a burst of asks clears at up to one full round a second; a round that read fewer, or that failed, waits for its
+schedule. See [stored advisors](configuration.md#stored-advisors).
+
 The [stored router](configuration.md#stored-routers) events `workstream_route_set` (a router was added or changed,
 carrying its workstream, name, registered `route` command, params and `every`, `batch`, `concurrency`, `timeout` and
 `max_failures` bounds), `workstream_route_removed`, `workstream_route_paused` and `workstream_route_resumed` (each

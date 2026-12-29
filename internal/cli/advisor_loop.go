@@ -218,6 +218,12 @@ func (a *app) adviseOnce(ctx context.Context, path, ws string, stored flow.Store
 		*last = summary
 	}
 	reporter.Summarize(summary)
+	// A batch that filled the round's limit may have left asks behind, and the round's own writes do not wake the
+	// loop (see flow.Engine.AdvisorChanged), so a successful full round asks for the next one straight away rather
+	// than leaving the rest of the backlog to wait a full `every` per batch.
+	if failed == nil && len(batch.Asks) >= stored.Batch*stored.Concurrency {
+		supervise.Again(ctx)
+	}
 	return failed
 }
 

@@ -319,7 +319,8 @@ func (s *storedLoops) reconcile(eng *flow.Engine) <-chan struct{} {
 			// The advisor runs off the ask path: it wakes on a change in its own workstream so a newly raised ask is
 			// advised promptly, and nothing on the raise, notify or answer path waits for it. A change in another
 			// workstream does not wake it, and neither do the advisor's own dispatched, finished, failed and advanced
-			// writes or the recommendations it attaches, so a round does not start the next one. A failed round
+			// writes or the recommendations it attaches, so a round does not start the next one, unless it read a full
+			// batch*concurrency of asks and so may have left some behind (supervise.Again). A failed round
 			// retries on the advisor's own schedule rather than the supervisor's backoff, so max_failures counts
 			// scheduled rounds.
 			round = advisorRound(entry.ws, *entry.advisor, cmd, env)

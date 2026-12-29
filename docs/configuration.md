@@ -2039,7 +2039,11 @@ After `max_failures` failed rounds in a row the loop stops; loop health (and `me
 With `concurrency` above 1, each command's recommendations are attached and its asks advanced as soon as that command
 returns an accepted reply, without waiting for the other commands of the round. The loop wakes early only for a change
 in its own workstream: another workstream's changes, and the advisor's own dispatched, finished, failed and advanced
-writes and the recommendations it attaches, leave it waiting for its `every` schedule. Reading a batch holds the engine
+writes and the recommendations it attaches, leave it waiting for its `every` schedule. The exception is a round that
+filled its limit: a successful round that read `batch`·`concurrency` asks may have left more behind, so the next round
+starts a second later instead of after `every`, and a backlog clears at up to one full round a second (with the
+defaults, 25 open asks take three rounds a second apart rather than three minutes). A round that read fewer, or that
+failed, waits as usual. Reading a batch holds the engine
 lock for one ask at a time, not across the whole scan.
 
 **No credential.** The command gets the host's environment without any Metronome token, credentials file, run token,
@@ -2173,7 +2177,7 @@ when it isolates one ask, about that many again for each further failing ask, an
 fails; each run has its own `timeout`, and a round spends at most one `timeout` per chunk on a hang.
 Each round's loop health summary counts asks attached, refused, dropped, questions dropped, omitted, timed out and
 skipped, and adds "N re-offered after a reconfigure" when the advisor was reconfigured during the round. An empty
-round, including the one the previous round's own writes wake, reports "no asks to advise" with the latest summary
+round, including the one a full round starts when it left no asks behind, reports "no asks to advise" with the latest summary
 of a round that had asks, so those counts stay visible.
 
 ## Stored routers

@@ -6277,7 +6277,10 @@ exactly as before.
   `concurrency` above 1 the recommendations of each command are attached, and its asks advanced, as soon as that command
   returns an accepted reply, without waiting for the other commands of the round. The loop wakes early only for a
   change in its own workstream, not for the advisor's own dispatched, finished, failed and advanced writes or the
-  recommendations it attaches. An ask's token also covers the status of the items it depends on in other
+  recommendations it attaches. A successful round that read a full `batch`·`concurrency` asks may have left more
+  behind, so the loop runs its next round a second later instead of waiting out `every` (or a wake); a round that read
+  fewer, or that failed, waits as usual. A burst of asks is therefore advised at up to one full round a second, not one
+  batch per `every`. An ask's token also covers the status of the items it depends on in other
   workstreams, so such a dependency becoming done, dropped or shelved changes the ask without waking its advisor:
   the refreshed ask is offered on the advisor's next `every` round, and nothing is lost. The batch scan holds the
   engine lock for one ask at a time, not across the scan. It skips an ask already handed at its token on the
@@ -6286,7 +6289,7 @@ exactly as before.
   on; an ask skipped on an older index whose token has since moved is offered on a later round.
 - **Loop health.** Each round with asks summarizes how many were attached, refused, dropped, questions dropped,
   omitted, timed out and skipped, and, when the advisor was reconfigured during the round, how many asks were
-  re-offered after the reconfigure. An empty round, including the one the previous round's own writes wake, reports "no asks to advise" with
+  re-offered after the reconfigure. An empty round, including the one a full round starts when it left no asks behind, reports "no asks to advise" with
   the latest such summary, so those counts stay visible.
 - **Never delays an ask.** The advisor runs in the `serve` loop host, off the path that raises, notifies and answers
   asks. A slow, failing or paused advisor changes only its loop health.

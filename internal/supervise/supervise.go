@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/jystringfellow/metronome/internal/flow"
@@ -28,6 +29,17 @@ type Loop struct {
 	// Wake, when set, returns a channel that closes when the loop has new work; after a successful round the loop
 	// runs again on it, a second at the earliest, instead of waiting out Every.
 	Wake func() <-chan struct{}
+}
+
+type againKey struct{}
+
+// Again asks the supervisor to run the loop's next round a second after the current one ends, instead of waiting out
+// Every or a wake, because the round knows it left work behind. It applies only when the round succeeds: a failed
+// round keeps its backoff or schedule. It does nothing outside a supervised round.
+func Again(ctx context.Context) {
+	if again, ok := ctx.Value(againKey{}).(*atomic.Bool); ok {
+		again.Store(true)
+	}
 }
 
 type Options struct {
@@ -115,7 +127,8 @@ func run(ctx context.Context, loop Loop, options Options, mutex *sync.Mutex, gen
 	var backoff time.Duration
 	for round := 1; ctx.Err() == nil; round++ {
 		start := options.Now()
-		roundCtx := ctx
+		again := &atomic.Bool{}
+		roundCtx := context.WithValue(ctx, againKey{}, again)
 		var reporter *Reporter
 		if options.Health != nil {
 			reporter = &Reporter{health: options.Health, name: loop.Name, generation: generation, ctx: ctx, now: options.Now, redact: loop.Redact}
@@ -123,7 +136,7 @@ func run(ctx context.Context, loop Loop, options Options, mutex *sync.Mutex, gen
 				s.Running = true
 				s.NextRunAt = time.Time{}
 			})
-			roundCtx = context.WithValue(ctx, reporterKey{}, reporter)
+			roundCtx = context.WithValue(roundCtx, reporterKey{}, reporter)
 		}
 		var wake <-chan struct{}
 		if loop.Wake != nil {
@@ -142,6 +155,9 @@ func run(ctx context.Context, loop Loop, options Options, mutex *sync.Mutex, gen
 		mutex.Lock()
 		if err == nil {
 			backoff = 0
+			if again.Load() {
+				delay = min(delay, time.Second)
+			}
 			fmt.Fprintf(options.Out, "%s: round %d ok in %s\n", loop.Name, round, elapsed)
 		} else {
 			message := err.Error()

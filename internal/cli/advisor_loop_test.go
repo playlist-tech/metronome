@@ -173,6 +173,12 @@ func newAdvisorFixture(t *testing.T) *advisorFixture {
 
 func newAdvisorFixtureEvery(t *testing.T, every string) *advisorFixture {
 	t.Helper()
+	return newAdvisorFixtureSpec(t, func(spec *flow.AdvisorSpec) { spec.Every = every })
+}
+
+// newAdvisorFixtureSpec is newAdvisorFixture with the stored advisor's spec adjusted by tune before it is added.
+func newAdvisorFixtureSpec(t *testing.T, tune func(*flow.AdvisorSpec)) *advisorFixture {
+	t.Helper()
 	dir := t.TempDir()
 	script := filepath.Join(dir, "advise.sh")
 	if err := os.WriteFile(script, []byte(advisorScript), 0o700); err != nil {
@@ -206,7 +212,8 @@ func newAdvisorFixtureEvery(t *testing.T, every string) *advisorFixture {
 	mode := flow.RecommendationRecord
 	must(engine.SetWorkstreamRecommendation(t.Context(), "pat", "", "default", flow.PartialRecommendationSettings{Mode: &mode}))
 	spec := flow.DefaultAdvisorSpec()
-	spec.Name, spec.Command, spec.Params, spec.MaxFailures, spec.Timeout, spec.Every = "advice", "advice", map[string]string{"model": "small"}, 2, "10s", every
+	spec.Name, spec.Command, spec.Params, spec.MaxFailures, spec.Timeout, spec.Every = "advice", "advice", map[string]string{"model": "small"}, 2, "10s", "1s"
+	tune(&spec)
 	must(engine.AddAdvisor(t.Context(), "pat", "", "default", spec))
 	must(engine.SyncBacklog(t.Context(), "pat", "", "default", []flow.BacklogItem{{Ref: "ACME-1", Title: "Example", Owner: "pat"}}))
 	privacy := "Private: which acme billing key do we rotate first?"
@@ -605,6 +612,38 @@ func TestStoredAdvisorKeepsTheRoundCountsAfterTheWakeItCaused(t *testing.T) {
 	})
 	if summary := f.status().Summary; !strings.Contains(summary, "advised 1 ask(s)") || !strings.Contains(summary, "1 attached") || !strings.Contains(summary, "1 dropped") {
 		t.Fatalf("the empty round dropped the productive round's counts: %q", summary)
+	}
+}
+
+// A round that reads a full batch*concurrency of asks may have left some behind, and its own writes do not wake the
+// loop, so it runs the next round within a second; the round that reads fewer waits out the advisor's `every`.
+func TestStoredAdvisorRunsAgainPromptlyAfterAFullRound(t *testing.T) {
+	f := newAdvisorFixtureSpec(t, func(spec *flow.AdvisorSpec) { spec.Every, spec.Batch, spec.Concurrency = "1m", 2, 1 })
+	// Three open asks against a limit of two per round: a full round of two, then a round of the one left.
+	f.raise("Which region?")
+	f.raise("Which tier?")
+	f.loops.reconcile(f.engine)
+	f.waitFor("both rounds with asks to finish and the loop to wait after each", func() bool {
+		return len(f.waits.snapshot()) >= 2 && len(f.offered()) == 0
+	})
+	waits := f.waits.snapshot()
+	if waits[0] > time.Second {
+		t.Fatalf("delay after the round that filled its limit = %s, want a second at most; all waits %v", waits[0], waits)
+	}
+	if waits[1] < 30*time.Second || waits[1] > time.Minute {
+		t.Fatalf("delay after the round that did not fill its limit = %s, want the rest of the 1m schedule; all waits %v", waits[1], waits)
+	}
+	var advised int
+	f.engine.View(func(st *flow.State) {
+		for id := range st.Flags {
+			if st.CurrentRecommendation(id) != nil {
+				advised++
+			}
+		}
+	})
+	// The command replies for the first ask of each run, so each of the two rounds attached one recommendation.
+	if advised != 2 {
+		t.Fatalf("recommendations attached = %d, want one per round", advised)
 	}
 }
 
