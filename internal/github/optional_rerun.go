@@ -26,7 +26,10 @@ type optionalRerunPlan struct {
 // GitHub to re-run, which are the runs that held a failing required check then. A required check GitHub reports
 // starting after the baseline was re-run by it only in one of those runs: a run holding only passing required checks
 // is never re-run, however late they started. Comparing GitHub times with GitHub times, as the required re-run itself
-// does, keeps the decision independent of the tracker's clock. A re-run recorded without its runs covers none.
+// does, keeps the decision independent of the tracker's clock. A re-run recorded without its runs, as every record
+// written before they were kept is, cannot name the runs it reached, so it covers every run whose required check GitHub
+// reports starting after its baseline: no run it may have re-run is requested a second time at the head, and a run
+// whose required checks all started before the baseline, which it cannot have re-run, still gets its own re-run.
 type requiredRerun struct {
 	baseline time.Time
 	runs     []int64
@@ -74,7 +77,7 @@ func planOptionalRerun(sl flow.Slice, snap *Snapshot) (optionalRerunPlan, bool) 
 		}
 		started, ok := snap.OptionalFailing.RequiredStarts[run]
 		return ok && slices.ContainsFunc(reruns, func(rerun requiredRerun) bool {
-			return slices.Contains(rerun.runs, run) && started.After(rerun.baseline)
+			return (len(rerun.runs) == 0 || slices.Contains(rerun.runs, run)) && started.After(rerun.baseline)
 		})
 	}
 	var names []string

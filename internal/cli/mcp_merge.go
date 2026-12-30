@@ -127,6 +127,7 @@ func (s *mcpSession) commitMerge(ctx context.Context, client api.Client, actor s
 
 func sameMergeTarget(a, b github.MergeTarget) bool {
 	return a.Host == b.Host && a.Repo == b.Repo && a.Number == b.Number && a.Head == b.Head && a.ClassicProtection == b.ClassicProtection &&
+		a.OptionalRed == b.OptionalRed &&
 		slices.Equal(a.Delegates, b.Delegates) && slices.Equal(a.Approvers, b.Approvers) && slices.Equal(a.RequiredAI, b.RequiredAI) &&
 		flow.AIReviewerAliasesEqual(a.RequiredAIAliases, b.RequiredAIAliases) && a.AICheckRuns == b.AICheckRuns
 }

@@ -313,3 +313,15 @@ func TestSameMergeTargetComparesClassicProtection(t *testing.T) {
 		t.Fatal("a classic protection change kept the pinned target")
 	}
 }
+
+func TestSameMergeTargetComparesOptionalRed(t *testing.T) {
+	pinned := github.MergeTarget{Host: "github.com", Repo: "acme/app", Number: 7, Head: strings.Repeat("a", 40), OptionalRed: flow.OptionalRedRerun}
+	current := pinned
+	if !sameMergeTarget(current, pinned) {
+		t.Fatal("identical targets differ")
+	}
+	current.OptionalRed = flow.OptionalRedEnforce
+	if sameMergeTarget(current, pinned) {
+		t.Fatal("an on_optional_red change kept the pinned target")
+	}
+}

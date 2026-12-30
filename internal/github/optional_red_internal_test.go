@@ -227,10 +227,38 @@ func TestOptionalRerunRunHoldingOnlyPassingRequiredChecksIsRerunOnce(t *testing.
 	if plan, ok := planOptionalRerun(sl, snap); !ok || len(plan.checks) != 0 || !slices.Equal(plan.covered, []string{"lint"}) {
 		t.Fatalf("a run the required re-run re-ran is covered: %+v", plan)
 	}
-	// A re-run recorded without its runs covers none.
-	sl.ChecksRerun.Runs = nil
-	if plan, ok := planOptionalRerun(sl, snap); !ok || !slices.Equal(plan.runs, []int64{47}) {
-		t.Fatalf("a re-run with no recorded runs covers none: %+v", plan)
+}
+
+// A required re-run recorded before its runs were kept names none. Once its required check passes, the head's failing
+// scope is empty too, so only the record's check-start baseline tells which runs it may have re-run: a run whose
+// required check started after it is not requested a second time at the head, and a run whose required checks all
+// started before it, which that re-run cannot have reached, still gets its one optional re-run.
+func TestOptionalRerunRequiredRerunRecordedWithoutRunsIsNotRepeated(t *testing.T) {
+	baseline := time.Date(2026, 12, 1, 9, 3, 0, 0, time.UTC)
+	// Run 47120291675 held the failing required check; the required re-run restarted it at 09:04 and it passed, but
+	// its optional check failed again. Run 47's required check last started at 09:02, before the baseline.
+	rerunBuild := strings.Replace(requiredSuccess, "09:00:00Z", "09:04:00Z", 1)
+	sharedLint := strings.Replace(strings.Replace(optionalFailure, `"databaseId":2`, `"databaseId":47120291675`, 1), "09:01:00Z", "09:04:00Z", 1)
+	untouched := strings.Replace(strings.Replace(strings.Replace(requiredSuccess, `"databaseId":47120291675`, `"databaseId":47`, 1), `"name":"build"`, `"name":"unit"`, 1), "09:00:00Z", "09:02:00Z", 1)
+	untouchedLint := strings.Replace(strings.Replace(optionalFailure, `"databaseId":2`, `"databaseId":47`, 1), `"name":"lint"`, `"name":"style"`, 1)
+	snap := optionalSnapshot(t, flow.OptionalRedRerun, rerunBuild, sharedLint, untouched, untouchedLint)
+	if snap.HeadChecks != ChecksSuccess || len(snap.RerunScope.Runs) != 0 {
+		t.Fatal(snap.HeadChecks, snap.RerunScope)
+	}
+	for name, attempt := range map[string]func(*flow.Slice){
+		"rework guard": func(sl *flow.Slice) {
+			sl.ReworkGuard = &flow.HeadAttempt{HeadSHA: "aaa", At: baseline, FailedAt: baseline, Guard: flow.ReworkGuardRerun}
+		},
+		"required re-run": func(sl *flow.Slice) {
+			sl.ChecksRerun = &flow.HeadAttempt{HeadSHA: "aaa", At: baseline, FailedAt: baseline}
+		},
+	} {
+		sl := optionalRerunSlice()
+		attempt(&sl)
+		plan, ok := planOptionalRerun(sl, snap)
+		if !ok || plan.wait != "" || !slices.Equal(plan.covered, []string{"lint"}) || !slices.Equal(plan.names(), []string{"style"}) || !slices.Equal(plan.runs, []int64{47}) {
+			t.Fatalf("%s: a run the required re-run restarted must not be re-run again, and an untouched run gets its own: %+v", name, plan)
+		}
 	}
 }
 
