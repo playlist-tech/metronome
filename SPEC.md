@@ -3807,7 +3807,10 @@ required set it changes nothing: no re-run, no rework, no hold and no event.
 - `rerun`: at each open, non-draft head the tracker asks the provider to re-run the failing optional checks once,
   through the same re-run action, and records the request the provider accepted in the slice's own per-head optional
   re-run record (`optional_checks_rerun_requested`, naming the checks and their Actions runs). A request the provider
-  fails is named in the poll note and leaves no record, so the next poll asks again at that head. That record is
+  fails is named in the poll note and leaves no record, so the next poll asks again at that head. A request the
+  provider accepted whose record the tracker did not write is named in the poll note and kept by the running poller,
+  which writes that record on later polls at the head instead of asking the provider again; only a poller restart
+  before the record is written loses it, and the next poll then asks again. That record is
   separate from the per-head re-run record of the before- and after-approval re-runs and from the rework loop
   guard's, so an optional re-run neither spends nor delays the head's one required-check re-run. While a required
   check is failing and the head has no required re-run yet (before- or after-approval, or the rework loop guard's),

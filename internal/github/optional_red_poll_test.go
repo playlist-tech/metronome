@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/jystringfellow/metronome/internal/flow"
+	"github.com/jystringfellow/metronome/internal/github"
 )
 
 const sharedRun = 47120291675
@@ -399,5 +400,45 @@ func TestOptionalRerunProviderFailureLeavesTheHeadToRetry(t *testing.T) {
 	fixture.now = fixture.now.Add(time.Minute)
 	if got, _ := pollRecorded(t, fixture); len(got) != 0 || fixture.merges.reruns != 2 {
 		t.Fatal(got, fixture.merges)
+	}
+}
+
+func TestOptionalRerunTrackerWriteLossDoesNotAskTheProviderAgain(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		commit bool
+	}{
+		{"lost write", false},
+		{"lost acknowledgment", true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			fixture := newChecksPollFixture(t)
+			setOptionalRed(t, fixture, "rerun")
+			fixture.poller.ReviewCache = &github.ReviewCache{}
+			transport := &trackerWriteLoss{RoundTripper: fixture.poller.Client.HTTP.Transport, path: "/v1/github/optional-checks-rerun", commit: test.commit}
+			fixture.poller.Client.HTTP.Transport = transport
+			fixture.setChecks(greenBuild(), lint("FAILURE", lintFailureAt, 2))
+			res, err := fixture.poller.Once(t.Context())
+			if err != nil || len(res.Errors) != 1 || fixture.merges.reruns != 1 ||
+				!strings.Contains(strings.Join(res.Notes, "\n"), "optional checks re-run accepted on aaa but not recorded; will record it on the next poll without asking again") {
+				t.Fatal(res, err, fixture.merges)
+			}
+			fixture.now = fixture.now.Add(time.Minute)
+			got, _ := pollRecorded(t, fixture)
+			if test.commit {
+				if len(got) != 0 || len(transport.requests) != 1 {
+					t.Fatal(got, transport.requests)
+				}
+			} else if !slices.Equal(got, []string{"optional-checks-rerun"}) || len(transport.requests) != 2 || transport.requests[0] != transport.requests[1] {
+				t.Fatal(got, transport.requests)
+			}
+			if current := slice(t, fixture.engine); !current.OptionalRerun.AtHead("aaa") || !slices.Equal(current.OptionalRerun.Runs, []int64{2}) || fixture.merges.reruns != 1 {
+				t.Fatal(current.OptionalRerun, fixture.merges)
+			}
+			fixture.now = fixture.now.Add(time.Minute)
+			if got, _ := pollRecorded(t, fixture); len(got) != 0 || fixture.merges.reruns != 1 {
+				t.Fatal(got, fixture.merges)
+			}
+		})
 	}
 }

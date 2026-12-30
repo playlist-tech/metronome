@@ -106,8 +106,13 @@ func (plan optionalRerunPlan) names() []string {
 
 // optionalRerun asks the check provider to re-run the head's failing optional checks once, then records that re-run
 // in the head's optional re-run record. A request the provider fails leaves no record, so the next poll asks again.
-// Optional checks never gate anything, so neither the request nor its result changes the head's check state.
+// A request the provider accepted but the tracker did not record is kept, and later polls record it instead of asking
+// the provider again. Optional checks never gate anything, so neither the request nor its result changes the head's
+// check state.
 func (p Poller) optionalRerun(ctx context.Context, sl flow.Slice, snap *Snapshot, res *PollResult) {
+	if p.recordAcceptedOptionalRerun(ctx, sl, snap, res) {
+		return
+	}
 	plan, ok := planOptionalRerun(sl, snap)
 	if !ok || plan.wait != "" {
 		return
@@ -133,7 +138,40 @@ func (p Poller) optionalRerun(ctx context.Context, sl flow.Slice, snap *Snapshot
 	var out flow.Result
 	if p.postMergeAction(ctx, action, &out, res) {
 		res.Recorded = append(res.Recorded, action)
+		return
 	}
+	if p.ReviewCache != nil {
+		p.ReviewCache.optionalReruns.Store(sl.ID, &action)
+	}
+	res.Notes = append(res.Notes, fmt.Sprintf("%s: optional checks re-run accepted on %s but not recorded; will record it on the next poll without asking again", sl.ID, short(snap.HeadSHA)))
+}
+
+// recordAcceptedOptionalRerun records a re-run the provider accepted at the slice's current head that an earlier poll
+// did not record, and reports whether one was pending, so the provider is not asked again at that head.
+func (p Poller) recordAcceptedOptionalRerun(ctx context.Context, sl flow.Slice, snap *Snapshot, res *PollResult) bool {
+	if p.ReviewCache == nil {
+		return false
+	}
+	value, ok := p.ReviewCache.optionalReruns.Load(sl.ID)
+	if !ok {
+		return false
+	}
+	action := *value.(*Action)
+	head := action.Request.HeadSHA
+	if snap == nil || snap.HeadSHA != head || sl.PR == nil || sl.PR.HeadSHA != head || !sl.MatchesPR(action.Request.Repo, action.Request.Number) || sl.OptionalRerun.AtHead(head) {
+		p.ReviewCache.optionalReruns.CompareAndDelete(sl.ID, value)
+		return false
+	}
+	var out flow.Result
+	if p.postMergeAction(ctx, action, &out, res) || out.Duplicate {
+		if !out.Duplicate {
+			res.Recorded = append(res.Recorded, action)
+		}
+		p.ReviewCache.optionalReruns.CompareAndDelete(sl.ID, value)
+		return true
+	}
+	res.Notes = append(res.Notes, fmt.Sprintf("%s: optional checks re-run accepted on %s but not recorded; will record it on the next poll without asking again", sl.ID, short(head)))
+	return true
 }
 
 // optionalRerunOutcome names the result of a head's optional re-run: the checks it re-ran and what they show now.

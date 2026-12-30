@@ -47,6 +47,7 @@ type ReviewCache struct {
 	snapshots        sync.Map
 	reactions        reactionLedger
 	statusFailures   sync.Map
+	optionalReruns   sync.Map
 }
 
 type mergeReconsideration struct {
