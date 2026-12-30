@@ -1015,6 +1015,12 @@ func handler(eng *flow.Engine, health *supervise.Health, branding *brand.Assets,
 	mux.HandleFunc("POST /v1/github/hold-ask", command(func(r *http.Request, c call, req flow.HoldAskRequest) (flow.Result, error) {
 		return eng.HoldAskNeeded(r.Context(), c.actor, req.RequestID(), req)
 	}))
+	mux.HandleFunc("POST /v1/github/review-thread-reopened", command(func(r *http.Request, c call, req flow.ReviewThreadReopenedRequest) (flow.Result, error) {
+		return eng.ReviewThreadReopened(r.Context(), c.actor, c.requestID, req)
+	}))
+	mux.HandleFunc("POST /v1/github/review-reopen-ask-cleared", command(func(r *http.Request, c call, req flow.ReviewReopenAskClearedRequest) (flow.Result, error) {
+		return eng.ReviewReopenAskCleared(r.Context(), c.actor, c.requestID, req)
+	}))
 	mux.HandleFunc("POST /v1/github/triage-ask", command(func(r *http.Request, c call, req flow.TriageAskRequest) (flow.Result, error) {
 		return eng.TriageAskNeeded(r.Context(), c.actor, c.requestID, req)
 	}))

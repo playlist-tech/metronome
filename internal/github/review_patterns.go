@@ -74,7 +74,7 @@ func ignoredReview(review ReviewBody, settings flow.ReviewSettings, activity *Ac
 	}
 	author := flow.NormalizeBotLogin(review.Author.Login)
 	for _, thread := range activity.Threads {
-		if !thread.Resolved && slices.ContainsFunc(thread.Comments, func(c Comment) bool { return flow.NormalizeBotLogin(c.Author.Login) == author }) {
+		if !settledResolved(thread, activity.Viewer) && slices.ContainsFunc(thread.Comments, func(c Comment) bool { return flow.NormalizeBotLogin(c.Author.Login) == author }) {
 			return ""
 		}
 	}

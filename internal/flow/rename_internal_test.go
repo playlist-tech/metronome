@@ -552,7 +552,7 @@ func renameFieldClassification() map[string]string {
 			ReleaseWait.Runner ReviewComment.Author ReviewComment.ID ReviewComment.Kind
 			ReviewComment.Path ReviewHold.Head ReviewHold.Kind PromotionFailure.Head PromotionFailure.Path ReviewReply.Comment
 			ReviewScope.Approvers[] ReviewScope.Handled[] ReviewScope.HeadSHA ReviewScope.Owned[]
-			AnsweredThread.Reply AnsweredThread.Thread ReviewScope.Replies[] ReviewScope.SliceID ReviewScope.Stored[] ReviewSettings.ApprovalChecks[] ReviewSettings.CICommandPrefixes[] ReviewSettings.NoFindingsPatterns[] ReviewSettings.FallbackApprovers[]
+			AnsweredThread.Reply AnsweredThread.Thread Slice.ThreadReopens{key} Slice.ThreadReopens{value}{struct} ThreadReopen.AskFlagID ThreadReopen.CommentID ReviewScope.Replies[] ReviewScope.SliceID ReviewScope.Stored[] ReviewSettings.ApprovalChecks[] ReviewSettings.CICommandPrefixes[] ReviewSettings.NoFindingsPatterns[] ReviewSettings.FallbackApprovers[]
 			ReviewSettings.Logins[] ReviewSettings.PromoteDrafts ReviewSettings.PromotionFailures ReviewSettings.Resolve ReviewSettings.ReadyRequires ReviewSettings.RequiredAIReviewers[] ReviewSettings.Trust
 			ReviewSettings.AIReviewerAliases{key} ReviewSettings.AIReviewerAliases{value}[]
 			ReviewSettings.TrustedBots[] Rule.ID Rule.Owner Rule.Trigger

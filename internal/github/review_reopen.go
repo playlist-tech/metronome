@@ -1,0 +1,166 @@
+package github
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/jystringfellow/metronome/internal/api"
+	"github.com/jystringfellow/metronome/internal/flow"
+)
+
+type ThreadUnresolver interface {
+	UnresolveThread(context.Context, string, string) error
+}
+
+func (g GH) UnresolveThread(ctx context.Context, repo, threadID string) error {
+	data, err := g.call(ctx, repo, "api", "graphql", "-f", `query=mutation($id:ID!){unresolveReviewThread(input:{threadId:$id}){thread{isResolved}}}`, "-f", "id="+threadID)
+	if err != nil {
+		return err
+	}
+	var result struct {
+		Data struct {
+			UnresolveReviewThread struct{ Thread struct{ IsResolved bool } }
+		}
+	}
+	if err := json.Unmarshal(data, &result); err != nil {
+		return err
+	}
+	if result.Data.UnresolveReviewThread.Thread.IsResolved {
+		return fmt.Errorf("GitHub did not confirm thread reopening")
+	}
+	return nil
+}
+
+func ownReply(comment Comment, viewer string) bool {
+	return isViewer(comment.Author, viewer) && strings.Contains(comment.Body, replyMarker)
+}
+
+func hasOwnReply(thread Thread, viewer string) bool {
+	return slices.ContainsFunc(thread.Comments, func(comment Comment) bool { return ownReply(comment, viewer) })
+}
+
+func resolverIsViewer(thread Thread, viewer string) bool {
+	if thread.ResolvedBy == "" || viewer == "" {
+		return false
+	}
+	return isViewer(Author{Login: thread.ResolvedBy, Bot: strings.HasSuffix(strings.ToLower(viewer), "[bot]")}, viewer)
+}
+
+func pollerResolved(thread Thread, viewer string) bool {
+	return thread.Resolved && resolverIsViewer(thread, viewer) && hasOwnReply(thread, viewer)
+}
+
+func settledResolved(thread Thread, viewer string) bool {
+	return thread.Resolved && !pollerResolved(thread, viewer)
+}
+
+func reopenCapped(sl flow.Slice, settings flow.ReviewSettings, thread Thread, viewer string) bool {
+	return pollerResolved(thread, viewer) && sl.ThreadReopens[thread.ID].Count >= settings.ReopenCap && settings.ReopenCap > 0
+}
+
+func latestOwnReply(thread Thread, viewer string) int {
+	latest := -1
+	for index, comment := range thread.Comments {
+		if ownReply(comment, viewer) && (latest < 0 || !comment.CreatedAt.Before(thread.Comments[latest].CreatedAt)) {
+			latest = index
+		}
+	}
+	return latest
+}
+
+func reopenPushback(thread Thread, sl flow.Slice, settings flow.ReviewSettings, activity *Activity, canWrite func(string) (bool, error)) (*Comment, error) {
+	reply := latestOwnReply(thread, activity.Viewer)
+	if reply < 0 {
+		return nil, nil
+	}
+	comments := slices.Clone(thread.Comments)
+	slices.SortStableFunc(comments, func(a, b Comment) int {
+		if order := a.CreatedAt.Compare(b.CreatedAt); order != 0 {
+			return order
+		}
+		return strings.Compare(a.ID, b.ID)
+	})
+	at := thread.Comments[reply].CreatedAt
+	for _, comment := range comments {
+		if comment.ID == thread.Comments[reply].ID || !comment.CreatedAt.After(at) {
+			continue
+		}
+		ok, err := Counted(comment, settings, sl, activity, canWrite)
+		if err != nil || ok {
+			if err != nil {
+				return nil, err
+			}
+			found := comment
+			return &found, nil
+		}
+	}
+	return nil, nil
+}
+
+func (p Poller) reopenThreads(ctx context.Context, sl flow.Slice, snap *Snapshot, read *ActivityRead, res *PollResult) {
+	activity := read.Activity
+	if p.Reviews == nil || activity == nil || activity.Truncated || activity.Viewer == "" || sl.PR == nil || !sl.MatchesPR(snap.Repo, snap.Number) {
+		return
+	}
+	settings := res.settings[sl.Workstream]
+	canWrite := p.canWrite(ctx, snap.Repo, res)
+	for _, thread := range activity.Threads {
+		if !thread.Resolved {
+			continue
+		}
+		state := sl.ThreadReopens[thread.ID]
+		if !resolverIsViewer(thread, activity.Viewer) {
+			if thread.ResolvedBy == "" && hasOwnReply(thread, activity.Viewer) {
+				res.Notes = append(res.Notes, fmt.Sprintf("%s: resolver of review thread %s could not be read; leaving it resolved", sl.ID, thread.ID))
+			}
+			if state.AskFlagID != "" {
+				var out flow.Result
+				req := flow.ReviewReopenAskClearedRequest{SliceID: sl.ID, Repo: snap.Repo, Number: snap.Number, ThreadID: thread.ID}
+				if err := p.trackerPost(ctx, "/v1/github/review-reopen-ask-cleared", fmt.Sprintf("github:%s:reopen-clear:%s:%s", sl.ID, thread.ID, state.AskFlagID), req, &out, res); err != nil {
+					res.Errors = append(res.Errors, err.Error())
+				}
+			}
+			continue
+		}
+		if !pollerResolved(thread, activity.Viewer) {
+			continue
+		}
+		comment, err := reopenPushback(thread, sl, settings, activity, canWrite)
+		if err != nil {
+			res.repoError(snap.Repo, sl.ID, err)
+			return
+		}
+		if comment == nil {
+			continue
+		}
+		req := flow.ReviewThreadReopenedRequest{SliceID: sl.ID, Repo: snap.Repo, Number: snap.Number, ThreadID: thread.ID, CommentID: comment.ID}
+		var out flow.Result
+		if state.CommentID != comment.ID && state.Count >= settings.ReopenCap {
+			req.Capped = true
+			if state.AskFlagID == "" {
+				if err := p.trackerPost(ctx, "/v1/github/review-thread-reopened", fmt.Sprintf("github:%s:reopen-cap:%s", sl.ID, thread.ID), req, &out, res); err != nil {
+					res.Errors = append(res.Errors, err.Error())
+				}
+			}
+			continue
+		}
+		if err := p.trackerPost(ctx, "/v1/github/review-thread-reopened", fmt.Sprintf("github:%s:reopen:%s:%s", sl.ID, thread.ID, comment.ID), req, &out, res); err != nil {
+			res.Errors = append(res.Errors, err.Error())
+			continue
+		}
+		if !out.Duplicate {
+			res.Recorded = append(res.Recorded, Action{Event: "review-thread-reopened", Request: api.GitHubRequest{SliceID: sl.ID}, ReplyText: fmt.Sprintf("%s reopened review thread %s for comment %s", sl.ID, thread.ID, comment.ID)})
+		}
+		unresolver, ok := p.Reviews.(ThreadUnresolver)
+		if !ok {
+			res.Notes = append(res.Notes, sl.ID+": review source cannot reopen threads")
+			continue
+		}
+		if err := unresolver.UnresolveThread(ctx, snap.Repo, thread.ID); err != nil {
+			res.repoError(snap.Repo, sl.ID, fmt.Errorf("reopening review thread %s: %w", thread.ID, err))
+		}
+	}
+}

@@ -49,6 +49,7 @@ type Thread struct {
 	ID, Path           string
 	Line, OriginalLine int
 	Resolved, Outdated bool
+	ResolvedBy         string
 	Comments           []Comment
 }
 type ReviewBody struct {
@@ -83,7 +84,7 @@ func (c connection[T]) truncated() bool {
 
 const commentFields = `id url body createdAt author { login __typename }`
 const pageFields = `totalCount pageInfo { hasNextPage hasPreviousPage }`
-const activityQuery = `query($owner:String!,$name:String!,$number:Int!){viewer{login} repository(owner:$owner,name:$name){visibility pullRequest(number:$number){reviewDecision headRefOid reviewThreads(first:100){` + pageFields + ` nodes{id path line originalLine isResolved isOutdated comments(first:100){` + pageFields + ` nodes{` + commentFields + `}}}} comments(last:100){` + pageFields + ` nodes{` + commentFields + `}} reviews(last:100){` + pageFields + ` nodes{id url body submittedAt state commit{oid} author{login __typename}}} author{login __typename}}}}`
+const activityQuery = `query($owner:String!,$name:String!,$number:Int!){viewer{login} repository(owner:$owner,name:$name){visibility pullRequest(number:$number){reviewDecision headRefOid reviewThreads(first:100){` + pageFields + ` nodes{id path line originalLine isResolved resolvedBy{login} isOutdated comments(first:100){` + pageFields + ` nodes{` + commentFields + `}}}} comments(last:100){` + pageFields + ` nodes{` + commentFields + `}} reviews(last:100){` + pageFields + ` nodes{id url body submittedAt state commit{oid} author{login __typename}}} author{login __typename}}}}`
 
 func ParseActivity(data []byte) (*Activity, error) {
 	wire, err := parseActivityPage(data)
@@ -378,15 +379,16 @@ func openedByBot(thread Thread, settings flow.ReviewSettings) bool {
 	})
 }
 
-func answeredOpen(thread Thread, answered []flow.AnsweredThread, reopens func(Comment) (bool, error)) (bool, error) {
-	if thread.Resolved {
+func answeredOpen(thread Thread, answered []flow.AnsweredThread, viewer string, reopens func(Comment) (bool, error)) (bool, error) {
+	if settledResolved(thread, viewer) {
 		return false, nil
 	}
-	entry := slices.IndexFunc(answered, func(a flow.AnsweredThread) bool { return a.Thread == thread.ID })
-	if entry < 0 {
-		return false, nil
+	reply := -1
+	if pollerResolved(thread, viewer) {
+		reply = latestOwnReply(thread, viewer)
+	} else if entry := slices.IndexFunc(answered, func(a flow.AnsweredThread) bool { return a.Thread == thread.ID }); entry >= 0 {
+		reply = slices.IndexFunc(thread.Comments, func(c Comment) bool { return c.ID == answered[entry].Reply })
 	}
-	reply := slices.IndexFunc(thread.Comments, func(c Comment) bool { return c.ID == answered[entry].Reply })
 	if reply < 0 {
 		return false, nil
 	}
@@ -882,16 +884,16 @@ func collectReviewEntries(sl flow.Slice, settings flow.ReviewSettings, activity 
 		return scope.owned[comment.ID] || (live && comment.CreatedAt.After(scope.cutoff))
 	}
 	for _, thread := range activity.Threads {
-		if thread.Resolved {
+		if settledResolved(thread, activity.Viewer) {
 			continue
 		}
-		answered, err := answeredOpen(thread, sl.ReviewAnswered, func(comment Comment) (bool, error) {
+		answered, err := answeredOpen(thread, sl.ReviewAnswered, activity.Viewer, func(comment Comment) (bool, error) {
 			return Counted(comment, settings, sl, activity, canWrite)
 		})
 		if err != nil {
 			return nil, bareCommand, err
 		}
-		if answered {
+		if answered || reopenCapped(sl, settings, thread, activity.Viewer) {
 			continue
 		}
 		var entry flow.ReviewComment

@@ -627,6 +627,9 @@ func (p Poller) follow(ctx context.Context, sl flow.Slice, waiters map[string][]
 				return
 			}
 		}
+		if open && read.Activity != nil && (read.capturedStage == readNone || read.captured) {
+			p.reopenThreads(ctx, sl, snap, &read, res)
+		}
 	}
 	if ok && open {
 		if !refresh() {

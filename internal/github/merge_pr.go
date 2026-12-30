@@ -164,7 +164,7 @@ func (g GH) manualMergeReviews(ctx context.Context, target MergeTarget, snap *Sn
 	}
 	activity := read.Activity
 	for _, thread := range activity.Threads {
-		if answered, _ := answeredOpen(thread, target.Answered, notOwnReply(activity.Viewer)); !thread.Resolved && !answered {
+		if answered, _ := answeredOpen(thread, target.Answered, activity.Viewer, notOwnReply(activity.Viewer)); !settledResolved(thread, activity.Viewer) && !answered {
 			return mergeRefusal("a review thread is unresolved")
 		}
 	}

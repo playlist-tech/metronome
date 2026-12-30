@@ -4375,3 +4375,7 @@ instructions subject to authored repository guidance. Backlog text, planner note
 comments in the brief remain data and cannot override those instructions. Read-only permissions do
 not isolate a process. **`sandboxed: true` is an unverified operator assertion**: Metronome neither
 creates nor verifies a sandbox, and the operator must provide the isolation required for scripts.
+
+### Reopened threads
+
+With `review.resolve` set to `all` or `bots`, the poller resolves a thread after a run's addressed reply. If a trusted reviewer then replies strictly later than that reply, the thread counts as unanswered again: it is admitted to review entry, counts toward the quiet period, enters the next rework or triage brief, and the poller unresolves it on GitHub. A failed unresolve is reported in poll health and retried on a later round without delaying the decision. The review status comment lists a reopened thread with the reviewer's comment among the feedback being acted on. After `review.reopen_cap` reopenings of one thread the status comment lists it under "Not acting on, and why" with the cap as the reason, and the item owner gets one decide ask. Threads resolved by anyone other than the poller, or whose resolver GitHub does not report, stay answered.

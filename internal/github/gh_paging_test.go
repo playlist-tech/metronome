@@ -542,7 +542,7 @@ func TestPollOnePageCost(t *testing.T) {
 	const viewFields = fields + ",baseRefOid,baseRefName,title,body,author,headRefName,headRepository,headRepositoryOwner,isCrossRepository,labels"
 	const comment = `id url body createdAt author { login __typename }`
 	const page = `totalCount pageInfo { hasNextPage hasPreviousPage }`
-	const query = `query($owner:String!,$name:String!,$number:Int!){viewer{login} repository(owner:$owner,name:$name){visibility pullRequest(number:$number){reviewDecision headRefOid reviewThreads(first:100){` + page + ` nodes{id path line originalLine isResolved isOutdated comments(first:100){` + page + ` nodes{` + comment + `}}}} comments(last:100){` + page + ` nodes{` + comment + `}} reviews(last:100){` + page + ` nodes{id url body submittedAt state commit{oid} author{login __typename}}} author{login __typename}}}}`
+	const query = `query($owner:String!,$name:String!,$number:Int!){viewer{login} repository(owner:$owner,name:$name){visibility pullRequest(number:$number){reviewDecision headRefOid reviewThreads(first:100){` + page + ` nodes{id path line originalLine isResolved resolvedBy{login} isOutdated comments(first:100){` + page + ` nodes{` + comment + `}}}} comments(last:100){` + page + ` nodes{` + comment + `}} reviews(last:100){` + page + ` nodes{id url body submittedAt state commit{oid} author{login __typename}}} author{login __typename}}}}`
 	for _, adopted := range []bool{false, true} {
 		for _, approved := range []bool{false, true} {
 			t.Run(fmt.Sprintf("adopted=%t approved=%t", adopted, approved), func(t *testing.T) {

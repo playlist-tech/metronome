@@ -72,7 +72,7 @@ func TestAIReviewerCheckRunsReplay(t *testing.T) {
 	if replayed.Review.AIReviewerCheckRuns || before.Review.AIReviewerCheckRuns || !reflect.DeepEqual(before, replayed) {
 		t.Fatalf("replay changed state: %+v vs %+v", before, replayed)
 	}
-	const golden = `{"own":["review.required_ai_reviewers"],"workstream":"default","settings":{"ready_requires":"checks","promote_drafts":"off","resolve":"all","changes_requested":true,"command":"/metronome fix","quiet_seconds":600,"hold_ask_after_seconds":1800,"trust":"auto","trusted_bots":[],"required_ai_reviewers":["acme-reviewer"],"fallback_approvers":[],"reply_footer":"","pr_footer":""}}`
+	const golden = `{"own":["review.required_ai_reviewers"],"workstream":"default","settings":{"ready_requires":"checks","promote_drafts":"off","resolve":"all","changes_requested":true,"command":"/metronome fix","quiet_seconds":600,"hold_ask_after_seconds":1800,"reopen_cap":2,"trust":"auto","trusted_bots":[],"required_ai_reviewers":["acme-reviewer"],"fallback_approvers":[],"reply_footer":"","pr_footer":""}}`
 	if string(recorded) != golden {
 		t.Fatalf("recorded %s, want %s", recorded, golden)
 	}

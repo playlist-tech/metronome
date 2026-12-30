@@ -1699,3 +1699,7 @@ records a link by hand. To roll back across that event boundary, stop the upgrad
 pre-upgrade backup before starting the older binary, losing subsequent writes, including the hand-recorded links;
 upgrading again does not bring back links recorded after the backup.
 Stopping `serve` and restoring the backup is the only supported way across this boundary; removing the hand-recorded link from the stored state is not possible.
+
+### `review_thread_reopened`
+
+`review_thread_reopened` records a poller-resolved review thread reopened after a trusted reviewer's later comment (thread ID and triggering comment ID), or, with `capped` set, the single owner ask raised when `review.reopen_cap` is reached. Slice state gains a per-thread reopen count, so the cap survives replay. Upgrade readers before any poller writes it. A binary without it fails to replay a log that holds it, so roll back only to a build that knows the event, or before the first reopening. `review.reopen_cap` is a new review setting; older settings events replay with the default of 2.

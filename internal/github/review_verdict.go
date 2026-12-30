@@ -263,13 +263,13 @@ func verdictFeedbacks(activity *Activity, settings flow.ReviewSettings, sl flow.
 	// A thread answered and left open stands where it would be had it been resolved.
 	settled := map[string]bool{}
 	for _, thread := range threads {
-		answered, err := answeredOpen(thread, sl.ReviewAnswered, func(comment Comment) (bool, error) {
+		answered, err := answeredOpen(thread, sl.ReviewAnswered, activity.Viewer, func(comment Comment) (bool, error) {
 			return Counted(comment, settings, sl, activity, canWrite)
 		})
 		if err != nil {
 			return nil, err
 		}
-		settled[thread.ID] = thread.Resolved || answered
+		settled[thread.ID] = settledResolved(thread, activity.Viewer) || answered
 	}
 	for _, review := range latest {
 		// A no-code-change answer posted after the verdict resolves the thread without moving

@@ -1,0 +1,131 @@
+package flow
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"slices"
+	"time"
+)
+
+const EvReviewThreadReopened = "review_thread_reopened"
+
+type ThreadReopen struct {
+	Count     int    `json:"count"`
+	CommentID string `json:"comment_id,omitempty"`
+	AskFlagID string `json:"ask_flag_id,omitempty"`
+}
+
+type ReviewThreadReopenedRequest struct {
+	SliceID   string `json:"slice_id"`
+	Repo      string `json:"repo"`
+	Number    int    `json:"number"`
+	ThreadID  string `json:"thread_id"`
+	CommentID string `json:"comment_id"`
+	Capped    bool   `json:"capped,omitempty"`
+	Count     int    `json:"count,omitempty"`
+	FlagID    string `json:"flag_id,omitempty"`
+}
+
+type ReviewReopenAskClearedRequest struct {
+	SliceID  string `json:"slice_id"`
+	Repo     string `json:"repo"`
+	Number   int    `json:"number"`
+	ThreadID string `json:"thread_id"`
+}
+
+func reopenPrompt(req ReviewThreadReopenedRequest) string {
+	return fmt.Sprintf("Review thread %s on %s#%d was reopened %d times after Metronome resolved it and the reviewer still disagrees, so Metronome will not start more rework for it. Decide how to settle the thread: fix it by hand, reply, or resolve it on GitHub.", req.ThreadID, req.Repo, req.Number, req.Count)
+}
+
+func (e *Engine) ReviewThreadReopened(ctx context.Context, actor, requestID string, req ReviewThreadReopenedRequest) (Result, error) {
+	ctx = e.requirePermission(ctx, "github", Subject{}, "")
+	return e.execute(ctx, actor, requestID, func(d *decider) error {
+		sl := d.s.Slices[req.SliceID]
+		req.Repo = d.s.CanonicalRepo(req.Repo)
+		if sl == nil || !sl.MatchesPR(req.Repo, req.Number) {
+			return fail(CodeConflict, "review reopen target changed")
+		}
+		if req.ThreadID == "" || req.CommentID == "" {
+			return fail(CodeInvalid, "thread and comment IDs required")
+		}
+		state := sl.ThreadReopens[req.ThreadID]
+		limit := d.s.Workstreams[sl.Workstream].ReviewSettings().ReopenCap
+		if !req.Capped {
+			if state.CommentID == req.CommentID {
+				return nil
+			}
+			if state.Count >= limit {
+				return fail(CodeConflict, "thread %s reached the reopen cap", req.ThreadID)
+			}
+			req.Count, req.FlagID = state.Count+1, ""
+			d.emit(EvReviewThreadReopened, req)
+			return nil
+		}
+		if state.Count < limit {
+			return fail(CodeConflict, "thread %s has not reached the reopen cap", req.ThreadID)
+		}
+		if state.AskFlagID != "" {
+			return nil
+		}
+		owner := d.s.Items[sl.ItemID].Owner
+		for _, candidates := range [][]string{d.s.Workstreams[sl.Workstream].ReviewSettings().FallbackApprovers, d.s.Workstreams[sl.Workstream].Owners, d.cfg.Operators} {
+			if owner != "" {
+				break
+			}
+			ordered := slices.Clone(candidates)
+			slices.Sort(ordered)
+			if len(ordered) > 0 {
+				owner = ordered[0]
+			}
+		}
+		if owner == "" {
+			owner = d.actor
+			d.note("%s: no reopen owner configured; routing review decision to poller actor %s", sl.ID, owner)
+		}
+		req.Count = state.Count
+		req.FlagID = d.raiseFlagUntil(Subject{Kind: SubjectSlice, ID: sl.ID}, AskDecide, owner, reopenPrompt(req), time.Time{})
+		d.emit(EvReviewThreadReopened, req)
+		return nil
+	})
+}
+
+func (e *Engine) ReviewReopenAskCleared(ctx context.Context, actor, requestID string, req ReviewReopenAskClearedRequest) (Result, error) {
+	ctx = e.requirePermission(ctx, "github", Subject{}, "")
+	return e.execute(ctx, actor, requestID, func(d *decider) error {
+		sl := d.s.Slices[req.SliceID]
+		req.Repo = d.s.CanonicalRepo(req.Repo)
+		if sl == nil || !sl.MatchesPR(req.Repo, req.Number) {
+			return fail(CodeConflict, "review reopen target changed")
+		}
+		state := sl.ThreadReopens[req.ThreadID]
+		if f := d.s.Flags[state.AskFlagID]; f != nil && !f.Closed && !d.closedFlags[f.ID] {
+			d.markClosed(f.ID)
+			d.emit(EvFlagResolved, flagResolved{FlagID: f.ID, Answer: "thread resolved by someone else", Resolution: flagClosedWithoutAnswer})
+		}
+		return nil
+	})
+}
+
+func (s *State) applyThreadReopened(e Event) error {
+	var req ReviewThreadReopenedRequest
+	if err := json.Unmarshal(e.Data, &req); err != nil {
+		return err
+	}
+	sl := s.Slices[req.SliceID]
+	if sl == nil {
+		return errUnknown("slice", req.SliceID)
+	}
+	if sl.ThreadReopens == nil {
+		sl.ThreadReopens = map[string]ThreadReopen{}
+	}
+	state := sl.ThreadReopens[req.ThreadID]
+	if req.Capped {
+		state.AskFlagID = req.FlagID
+	} else {
+		state.Count, state.CommentID = req.Count, req.CommentID
+	}
+	sl.ThreadReopens[req.ThreadID] = state
+	sl.Version++
+	return nil
+}

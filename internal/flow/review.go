@@ -307,6 +307,12 @@ const (
 	ResolveNone = "none"
 )
 
+const (
+	DefaultReopenCap = 2
+	MinReopenCap     = 1
+	MaxReopenCap     = 20
+)
+
 type ReviewSettings struct {
 	ReadyRequires                   string   `json:"ready_requires,omitempty"`
 	PromoteDrafts                   string   `json:"promote_drafts"`
@@ -318,6 +324,7 @@ type ReviewSettings struct {
 	Command                         string   `json:"command"`
 	QuietSeconds                    int      `json:"quiet_seconds"`
 	HoldAskAfterSeconds             int      `json:"hold_ask_after_seconds"`
+	ReopenCap                       int      `json:"reopen_cap"`
 	Trust                           string   `json:"trust"`
 	Logins                          []string `json:"logins,omitempty"`
 	TrustedBots                     []string `json:"trusted_bots"`
@@ -334,7 +341,7 @@ type ReviewSettings struct {
 }
 
 func DefaultReviewSettings() ReviewSettings {
-	return ReviewSettings{ReadyRequires: ReadyRequiresChecks, PromoteDrafts: PromoteDraftsOff, Resolve: ResolveAll, ChangesRequested: true, Command: "/metronome fix", QuietSeconds: 600, HoldAskAfterSeconds: 1800, Trust: "auto", TrustedBots: []string{}, RequiredAIReviewers: []string{}, FallbackApprovers: []string{}}
+	return ReviewSettings{ReadyRequires: ReadyRequiresChecks, PromoteDrafts: PromoteDraftsOff, Resolve: ResolveAll, ChangesRequested: true, Command: "/metronome fix", QuietSeconds: 600, HoldAskAfterSeconds: 1800, ReopenCap: DefaultReopenCap, Trust: "auto", TrustedBots: []string{}, RequiredAIReviewers: []string{}, FallbackApprovers: []string{}}
 }
 
 func NormalizeBotLogin(login string) string {
@@ -418,6 +425,7 @@ type PartialReviewSettings struct {
 	Command                         *string      `json:"command,omitempty"`
 	QuietSeconds                    *int         `json:"quiet_seconds,omitempty"`
 	HoldAskAfterSeconds             *int         `json:"hold_ask_after_seconds,omitempty"`
+	ReopenCap                       *int         `json:"reopen_cap,omitempty"`
 	Trust                           *string      `json:"trust,omitempty"`
 	Logins                          *[]string    `json:"logins,omitempty"`
 	TrustedBots                     *[]string    `json:"trusted_bots,omitempty"`
@@ -704,6 +712,13 @@ func (p PartialReviewSettings) MergeWith(settings ReviewSettings, issues *valida
 	}
 	if p.HoldAskAfterSeconds != nil {
 		settings.HoldAskAfterSeconds = *p.HoldAskAfterSeconds
+	}
+	if p.ReopenCap != nil {
+		if limit := *p.ReopenCap; limit >= MinReopenCap && limit <= MaxReopenCap {
+			settings.ReopenCap = limit
+		} else if issues.Add(validation.Path(path, "reopen_cap"), fail(CodeInvalid, "review reopen_cap must be between %d and %d", MinReopenCap, MaxReopenCap)) {
+			return settings
+		}
 	}
 	if p.Trust != nil {
 		settings.Trust = *p.Trust

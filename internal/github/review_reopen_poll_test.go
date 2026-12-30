@@ -1,0 +1,225 @@
+package github_test
+
+import (
+	"errors"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jystringfellow/metronome/internal/flow"
+	"github.com/jystringfellow/metronome/internal/github"
+)
+
+// pollerResolved puts a thread on the PR that Metronome replied to and resolved
+// (as resolver), followed by one later comment from the given author.
+func (test *commandPoll) pollerResolved(resolver string, later github.Author) {
+	test.t.Helper()
+	test.clock = test.clock.Add(10 * time.Minute)
+	at := test.clock
+	test.reviews.activity.Threads = []github.Thread{{ID: "T1", Path: "app.go", Line: 12, Resolved: true, ResolvedBy: resolver, Comments: []github.Comment{
+		{ID: "C1", URL: "https://example.com/C1", Author: github.Author{Login: "sam", Person: true}, Body: "Please add a test", CreatedAt: at.Add(-3 * time.Minute)},
+		{ID: "C2", URL: "https://example.com/C2", Author: github.Author{Login: "example", Bot: true}, Body: "Added.\n<!-- metronome:reply r1 C1 -->", CreatedAt: at.Add(-2 * time.Minute)},
+		{ID: "C3", URL: "https://example.com/C3", Author: later, Body: "That does not fix it", CreatedAt: at.Add(-time.Minute)},
+	}}}
+}
+
+func (test *commandPoll) rawPoll() github.PollResult {
+	test.t.Helper()
+	result, err := test.poller.Once(test.t.Context())
+	if err != nil {
+		test.t.Fatal(result, err)
+	}
+	return result
+}
+
+func recordedEvent(result github.PollResult, event string) bool {
+	return slices.ContainsFunc(result.Recorded, func(a github.Action) bool { return a.Event == event })
+}
+
+func TestPollReopensPollerResolvedThreadOnTrustedPushback(t *testing.T) {
+	test := newCommandPollWithReviewDefaults(t, true, flow.PartialReviewSettings{QuietSeconds: new(0)})
+	test.pollerResolved("example[bot]", github.Author{Login: "sam", Person: true})
+	result := test.rawPoll()
+	if !recordedEvent(result, "review-thread-reopened") || len(result.Errors) != 0 || test.reviews.unresolutions != 1 {
+		t.Fatalf("result %+v, unresolutions %d", result, test.reviews.unresolutions)
+	}
+	if got := slice(t, test.engine).ThreadReopens["T1"]; got.Count != 1 || got.CommentID != "C3" {
+		t.Fatalf("reopen state %+v", got)
+	}
+	if test.reviews.activity.Threads[0].Resolved {
+		t.Fatal("thread still resolved on GitHub")
+	}
+	before := test.engine.LastSeq()
+	test.clock = test.clock.Add(time.Minute)
+	result = test.rawPoll()
+	if got := slice(t, test.engine).ThreadReopens["T1"].Count; got != 1 {
+		t.Fatalf("a second poll recounted the reopening: %d (seq %d to %d)", got, before, test.engine.LastSeq())
+	}
+}
+
+func TestPollLeavesOtherResolutionsAnswered(t *testing.T) {
+	for name, tc := range map[string]struct {
+		resolver string
+		later    github.Author
+		note     bool
+	}{
+		"a person resolved it":             {"lee", github.Author{Login: "sam", Person: true}, false},
+		"the reviewer resolved it":         {"sam", github.Author{Login: "sam", Person: true}, false},
+		"untrusted later comment":          {"example[bot]", github.Author{Login: "stranger-bot", Bot: true}, false},
+		"resolver unreadable, fail closed": {"", github.Author{Login: "sam", Person: true}, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			test := newCommandPollWithReviewDefaults(t, true, flow.PartialReviewSettings{QuietSeconds: new(0)})
+			test.pollerResolved(tc.resolver, tc.later)
+			result := test.rawPoll()
+			if recordedEvent(result, "review-thread-reopened") || test.reviews.unresolutions != 0 || len(slice(t, test.engine).ThreadReopens) != 0 {
+				t.Fatalf("thread was reopened: %+v", result)
+			}
+			if sl := slice(t, test.engine); sl.Rework || recordedEvent(result, "review-rework") {
+				t.Fatalf("rework started: %+v", result)
+			}
+			if noted := strings.Contains(strings.Join(result.Notes, "\n"), "resolver of review thread T1 could not be read"); noted != tc.note {
+				t.Fatalf("poll-health note = %v, want %v: %v", noted, tc.note, result.Notes)
+			}
+		})
+	}
+}
+
+func TestPollFailedUnresolveIsReportedAndRetried(t *testing.T) {
+	test := newCommandPollWithReviewDefaults(t, true, flow.PartialReviewSettings{QuietSeconds: new(0)})
+	test.pollerResolved("example[bot]", github.Author{Login: "sam", Person: true})
+	test.reviews.unresolveErr = errors.New("write refused")
+	result := test.rawPoll()
+	if len(result.Errors) == 0 || !strings.Contains(strings.Join(result.Errors, "\n"), "reopening review thread T1") {
+		t.Fatalf("failed write not reported: %+v", result)
+	}
+	if !recordedEvent(result, "review-thread-reopened") || slice(t, test.engine).ThreadReopens["T1"].Count != 1 {
+		t.Fatalf("the decision waited on the write: %+v", result)
+	}
+	test.reviews.unresolveErr = nil
+	result = test.rawPoll()
+	if len(result.Errors) != 0 || test.reviews.unresolutions != 1 || test.reviews.activity.Threads[0].Resolved {
+		t.Fatalf("not retried: %+v, unresolutions %d", result, test.reviews.unresolutions)
+	}
+	if got := slice(t, test.engine).ThreadReopens["T1"].Count; got != 1 {
+		t.Fatalf("retry recounted the reopening: %d", got)
+	}
+}
+
+// resolvedAfterRework drives a slice through a trusted thread, a rework, and an
+// addressed reply the poller posts and resolves.
+func resolvedAfterRework(t *testing.T, review flow.PartialReviewSettings) *commandPoll {
+	t.Helper()
+	poll := newCommandPollWithReviewDefaults(t, true, review)
+	poll.clock = poll.clock.Add(time.Minute)
+	poll.reviews.activity.Threads = []github.Thread{{ID: "TP", Path: "app.go", Line: 1, Comments: []github.Comment{{ID: "CP", Author: github.Author{Login: "pat", Person: true}, Body: "Add tests", URL: "https://example.com/CP", CreatedAt: poll.clock}}}}
+	poll.clock = poll.clock.Add(11 * time.Minute)
+	if events := pollOnce(t, poll); !slices.Contains(events, "review-rework") {
+		t.Fatalf("no rework: %v", events)
+	}
+	poll.settleAddressed()
+	return poll
+}
+
+func (test *commandPoll) settleAddressed() {
+	test.t.Helper()
+	test.submit(test.claim(), flow.ReviewReply{Comment: "TP", Addressed: true})
+	test.snap.HeadSHA += "x"
+	for range 3 {
+		if len(slice(test.t, test.engine).PendingReplies) == 0 {
+			break
+		}
+		pollOnce(test.t, test)
+	}
+	if thread := test.reviews.activity.Threads[0]; !thread.Resolved || thread.ResolvedBy != test.reviews.activity.Viewer {
+		test.t.Fatalf("the poller did not resolve the thread: %+v", thread)
+	}
+}
+
+func (test *commandPoll) pushback(id string, author github.Author) {
+	test.clock = test.clock.Add(time.Minute)
+	thread := &test.reviews.activity.Threads[0]
+	thread.Comments = append(thread.Comments, github.Comment{ID: id, Author: author, Body: "Still failing", URL: "https://example.com/" + id, CreatedAt: test.clock})
+	test.clock = test.clock.Add(11 * time.Minute)
+}
+
+func TestPollReviewerPushbackAfterPollerResolutionStartsRework(t *testing.T) {
+	poll := resolvedAfterRework(t, flow.PartialReviewSettings{})
+	poll.pushback("CX", github.Author{Login: "other[bot]", Bot: true})
+	if events := pollOnce(t, poll); slices.Contains(events, "review-rework") || slices.Contains(events, "review-thread-reopened") {
+		t.Fatalf("an untrusted reply reopened the resolved thread: %v", events)
+	}
+	poll.pushback("CT", github.Author{Login: "pat", Person: true})
+	events := pollOnce(t, poll)
+	if !slices.Contains(events, "review-thread-reopened") || !slices.Contains(events, "review-rework") {
+		t.Fatalf("a trusted reply on the resolved thread was ignored: %v", events)
+	}
+	if got := reviewCommentIDs(slice(t, poll.engine)); !slices.Equal(got, []string{"TP"}) {
+		t.Fatalf("rework brief %v, want the reopened thread", got)
+	}
+	if poll.reviews.unresolutions != 1 || poll.reviews.activity.Threads[0].Resolved {
+		t.Fatalf("thread not reopened on GitHub: %d", poll.reviews.unresolutions)
+	}
+}
+
+func TestPollReopenCapStopsReworkAndAsksTheOwnerOnce(t *testing.T) {
+	poll := resolvedAfterRework(t, flow.PartialReviewSettings{})
+	person := github.Author{Login: "pat", Person: true}
+	for round := 1; round <= flow.DefaultReopenCap; round++ {
+		poll.pushback("CT"+string(rune('0'+round)), person)
+		var seen []string
+		for range 3 {
+			seen = append(seen, pollOnce(t, poll)...)
+			if slices.Contains(seen, "review-rework") {
+				break
+			}
+		}
+		if !slices.Contains(seen, "review-rework") {
+			t.Fatalf("round %d: no rework: %v", round, seen)
+		}
+		poll.settleAddressed()
+	}
+	if got := slice(t, poll.engine).ThreadReopens["TP"].Count; got != flow.DefaultReopenCap {
+		t.Fatalf("reopen count %d", got)
+	}
+	poll.pushback("CTX", person)
+	var asked []string
+	for range 3 {
+		events := pollOnce(t, poll)
+		if slices.Contains(events, "review-rework") {
+			t.Fatalf("rework started past the cap: %v", events)
+		}
+		asked = append(asked, events...)
+	}
+	if poll.reviews.unresolutions != flow.DefaultReopenCap || !poll.reviews.activity.Threads[0].Resolved {
+		t.Fatalf("a capped thread was reopened on GitHub: %d", poll.reviews.unresolutions)
+	}
+	flagID := slice(t, poll.engine).ThreadReopens["TP"].AskFlagID
+	asks := 0
+	poll.eng().View(func(s *flow.State) {
+		for _, f := range s.Flags {
+			if f.Ask == flow.AskDecide && strings.Contains(f.Question, "Review thread TP") {
+				asks++
+			}
+		}
+	})
+	if flagID == "" || asks != 1 {
+		t.Fatalf("want exactly one owner ask: flag %q, %d asks, events %v", flagID, asks, asked)
+	}
+	poll.eng().View(func(s *flow.State) {
+		f := s.Flags[flagID]
+		if f == nil || f.Closed || f.Ask != flow.AskDecide || !strings.Contains(f.Question, "TP") || !strings.Contains(f.Question, "2 times") {
+			t.Fatalf("flag %+v", f)
+		}
+	})
+	poll.reviews.activity.Threads[0].ResolvedBy = "lee"
+	pollOnce(t, poll)
+	poll.eng().View(func(s *flow.State) {
+		if !s.Flags[flagID].Closed {
+			t.Fatal("ask not cleared when a person resolved the thread")
+		}
+	})
+}
+
+func (test *commandPoll) eng() *flow.Engine { return test.engine }

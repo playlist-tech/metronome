@@ -2928,3 +2928,7 @@ event. Drain older opted-in remote tasks; unprotected historical runs cannot be 
 dispatcher update, their lease expiry raises a durable verification ask before any claimant can retry
 that work; see [pending drains and recovery](runners.md#dispatch). Rollback
 to an older binary requires the pre-upgrade backup. See [scope and recovery enforcement](github-app.md#scoped-dispatch-tokens).
+
+### `review.reopen_cap`
+
+`review.reopen_cap` is an integer from 1 to 20 (default 2) set with `workstream set NAME --reopen-cap N` and restored with `workstream set NAME --inherit review.reopen_cap`. It inherits like the other review settings and `workstream show` lists it as `reopen-cap:N`. It bounds how many times Metronome reopens one review thread on one slice after a trusted reviewer disputes a reply on a thread the poller resolved under `review.resolve` (`all` or `bots`). Past the cap no rework starts for that thread and the item owner gets one decide ask. A thread resolved by a person, or by the reviewer bot itself, is never reopened.

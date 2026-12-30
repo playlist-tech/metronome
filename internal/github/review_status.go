@@ -272,16 +272,20 @@ const ownRunReason = "comment by a run on this slice: a run's own notes never st
 func (c *statusClassifier) classify() error {
 	head := c.snap.HeadSHA
 	for _, thread := range c.activity.Threads {
-		if thread.Resolved || len(thread.Comments) == 0 {
+		if settledResolved(thread, c.activity.Viewer) || len(thread.Comments) == 0 {
 			continue
 		}
-		answered, err := answeredOpen(thread, c.sl.ReviewAnswered, func(comment Comment) (bool, error) {
+		answered, err := answeredOpen(thread, c.sl.ReviewAnswered, c.activity.Viewer, func(comment Comment) (bool, error) {
 			return Counted(comment, c.settings, c.sl, c.activity, c.canWrite)
 		})
 		if err != nil {
 			return err
 		}
 		if answered {
+			continue
+		}
+		if reopenCapped(c.sl, c.settings, thread, c.activity.Viewer) {
+			c.add(false, "review thread", thread.Comments[0].URL, fmt.Sprintf("reopened %d times; the reopen cap of %d is reached, so the item owner decides", c.sl.ThreadReopens[thread.ID].Count, c.settings.ReopenCap), thread.Comments[0].CreatedAt, thread.ID)
 			continue
 		}
 		comments := slices.Clone(thread.Comments)

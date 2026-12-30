@@ -312,6 +312,8 @@ func routeParityTable() []routeParity {
 		poller("POST /v1/github/hold-ask"),
 		poller("POST /v1/github/triage-ask"),
 		poller("POST /v1/github/triage-ask-cleared"),
+		poller("POST /v1/github/review-thread-reopened"),
+		poller("POST /v1/github/review-reopen-ask-cleared"),
 		poller("POST /v1/github/review-read"),
 		poller("POST /v1/github/{event}"),
 	}
