@@ -61,9 +61,9 @@ func TestReopenCappedUsesRecordedCount(t *testing.T) {
 }
 
 func TestParseActivityReadsResolver(t *testing.T) {
-	data := []byte(`{"data":{"viewer":{"login":"metronome"},"repository":{"visibility":"PUBLIC","pullRequest":{"reviewDecision":"","headRefOid":"abc","reviewThreads":{"nodes":[{"id":"T1","isResolved":true,"resolvedBy":{"login":"metronome"},"comments":{"nodes":[]}},{"id":"T2","isResolved":true,"resolvedBy":null,"comments":{"nodes":[]}}]},"comments":{"nodes":[]},"reviews":{"nodes":[]}}}}}`)
+	data := []byte(`{"data":{"viewer":{"login":"metronome"},"repository":{"visibility":"PUBLIC","pullRequest":{"reviewDecision":"","headRefOid":"abc","reviewThreads":{"nodes":[{"id":"T1","isResolved":true,"resolvedBy":{"login":"metronome","__typename":"Bot"},"comments":{"nodes":[]}},{"id":"T2","isResolved":true,"resolvedBy":null,"comments":{"nodes":[]}}]},"comments":{"nodes":[]},"reviews":{"nodes":[]}}}}}`)
 	activity, err := ParseActivity(data)
-	if err != nil || len(activity.Threads) != 2 || activity.Threads[0].ResolvedBy != "metronome" || activity.Threads[1].ResolvedBy != "" {
+	if err != nil || len(activity.Threads) != 2 || activity.Threads[0].ResolvedBy != "metronome" || activity.Threads[0].ResolverType != "Bot" || activity.Threads[1].ResolvedBy != "" || activity.Threads[1].ResolverType != "" {
 		t.Fatalf("%v %+v", err, activity)
 	}
 }
@@ -130,5 +130,36 @@ func TestLiveReviewEntriesHonorTheReopenCap(t *testing.T) {
 	}
 	if got := read(map[string]flow.ThreadReopen{"T1": {Count: settings.ReopenCap, CommentID: "C3"}}); !slices.Equal(got, []string{"T1"}) {
 		t.Fatalf("the last recorded reopening gave %v, want T1", got)
+	}
+}
+
+func TestResolverIsViewerNeedsTheBotActor(t *testing.T) {
+	thread := func(login, kind string) Thread { return Thread{Resolved: true, ResolvedBy: login, ResolverType: kind} }
+	for name, tc := range map[string]struct {
+		thread Thread
+		viewer string
+		want   bool
+	}{
+		"the app resolved it":                  {thread("example", "Bot"), "example[bot]", true},
+		"the app resolved it, suffixed login":  {thread("example[bot]", "Bot"), "example[bot]", true},
+		"a person sharing the app slug":        {thread("example", "User"), "example[bot]", false},
+		"type unreported, suffixed bot login":  {thread("example[bot]", ""), "example[bot]", true},
+		"type unreported, plain login":         {thread("example", ""), "example[bot]", false},
+		"a person resolved it for a user poll": {thread("example", "User"), "example", true},
+		"another bot":                          {thread("other", "Bot"), "example[bot]", false},
+	} {
+		if got := resolverIsViewer(tc.thread, tc.viewer); got != tc.want {
+			t.Errorf("%s: resolverIsViewer = %v, want %v", name, got, tc.want)
+		}
+	}
+	person := reopenThread("example", Author{Login: "reviewer", Person: true})
+	person.ResolverType = "User"
+	person.Comments[1].Author = Author{Login: "example[bot]", Bot: true}
+	if pollerResolved(person, "example[bot]") {
+		t.Fatal("a person's resolution read as the poller's")
+	}
+	person.ResolverType = "Bot"
+	if !pollerResolved(person, "example[bot]") {
+		t.Fatal("the bot's own resolution was not read as the poller's")
 	}
 }

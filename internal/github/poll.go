@@ -608,6 +608,7 @@ func (p Poller) follow(ctx context.Context, sl flow.Slice, waiters map[string][]
 		res.Notes = append(res.Notes, sl.ID+": PR unavailable; review replies deferred")
 	}
 	wroteReplies := false
+	reopened := false
 	if ok && snap != nil && held == nil {
 		needsCurrent := p.Reviews != nil && len(sl.PendingReplies) > 0
 		if open {
@@ -629,6 +630,7 @@ func (p Poller) follow(ctx context.Context, sl flow.Slice, waiters map[string][]
 		}
 		if open && read.Activity != nil && (read.capturedStage == readNone || read.captured) {
 			p.reopenThreads(ctx, sl, snap, &read, res)
+			reopened = true
 		}
 	}
 	if ok && open {
@@ -650,6 +652,15 @@ func (p Poller) follow(ctx context.Context, sl flow.Slice, waiters map[string][]
 		if p.Reviews != nil && ((approved && !snap.Draft) || heldThreads || inReview || (recovering && sl.TracksReviewCommands(snap.Repo, snap.Number)) || (wroteReplies && usesReviews)) {
 			capture(readFull)
 			p.readActivity(ctx, snap, &read, readFull)
+		}
+		if approved && !reopened && !snap.Draft && p.Reviews != nil && read.Activity != nil && read.Err == nil {
+			// An approved slice does not track review commands, so the capture above never
+			// reaches reopenThreads. Pushback on a thread the poller resolved still counts toward
+			// the reopen cap and, past it, raises the owner's decide ask.
+			p.reopenThreads(ctx, sl, snap, &read, res)
+			if !refresh() {
+				return
+			}
 		}
 		if usesReviews {
 			p.completeReviews(ctx, snap, &read, &coverage)

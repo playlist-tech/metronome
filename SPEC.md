@@ -2457,7 +2457,11 @@ stays answered, and an untrusted later comment never reopens it. `review.reopen_
 default 2, inherited like the other review settings) bounds how many times one slice reopens one thread. Past
 the cap no rework or review entry starts for that thread and the item owner gets exactly one decide ask naming
 the thread and the reopen count; the ask clears on an answer or when someone other than the poller resolves
-the thread.
+the thread. The same reopening, counting and cap ask run for an approved slice, so pushback on a thread the
+poller resolved is never left unseen there. A trusted bot's no-findings review body does not start rework
+through a thread past the cap. GitHub reports the resolver's actor type with its login, and only a resolver
+reported as a bot counts as the poller when the poller is a bot, so a person whose login equals the app's slug
+is a person.
 The triage and standing-approval rules below extend these conventions to held and approved PRs.
 
 ### Review command tracking

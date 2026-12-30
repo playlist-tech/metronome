@@ -50,7 +50,9 @@ type Thread struct {
 	Line, OriginalLine int
 	Resolved, Outdated bool
 	ResolvedBy         string
-	Comments           []Comment
+	// ResolverType is the GraphQL actor type of ResolvedBy ("Bot" or "User"); empty when unreported.
+	ResolverType string
+	Comments     []Comment
 }
 type ReviewBody struct {
 	Comment
@@ -84,7 +86,7 @@ func (c connection[T]) truncated() bool {
 
 const commentFields = `id url body createdAt author { login __typename }`
 const pageFields = `totalCount pageInfo { hasNextPage hasPreviousPage }`
-const activityQuery = `query($owner:String!,$name:String!,$number:Int!){viewer{login} repository(owner:$owner,name:$name){visibility pullRequest(number:$number){reviewDecision headRefOid reviewThreads(first:100){` + pageFields + ` nodes{id path line originalLine isResolved resolvedBy{login} isOutdated comments(first:100){` + pageFields + ` nodes{` + commentFields + `}}}} comments(last:100){` + pageFields + ` nodes{` + commentFields + `}} reviews(last:100){` + pageFields + ` nodes{id url body submittedAt state commit{oid} author{login __typename}}} author{login __typename}}}}`
+const activityQuery = `query($owner:String!,$name:String!,$number:Int!){viewer{login} repository(owner:$owner,name:$name){visibility pullRequest(number:$number){reviewDecision headRefOid reviewThreads(first:100){` + pageFields + ` nodes{id path line originalLine isResolved resolvedBy{login __typename} isOutdated comments(first:100){` + pageFields + ` nodes{` + commentFields + `}}}} comments(last:100){` + pageFields + ` nodes{` + commentFields + `}} reviews(last:100){` + pageFields + ` nodes{id url body submittedAt state commit{oid} author{login __typename}}} author{login __typename}}}}`
 
 func ParseActivity(data []byte) (*Activity, error) {
 	wire, err := parseActivityPage(data)

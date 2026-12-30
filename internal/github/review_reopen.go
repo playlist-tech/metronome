@@ -46,7 +46,10 @@ func resolverIsViewer(thread Thread, viewer string) bool {
 	if thread.ResolvedBy == "" || viewer == "" {
 		return false
 	}
-	return isViewer(Author{Login: thread.ResolvedBy, Bot: strings.HasSuffix(strings.ToLower(viewer), "[bot]")}, viewer)
+	// Only an actor GitHub reports as a Bot, or one whose login says so when no type was
+	// reported, can be a bot viewer. A person whose login equals the app slug is not it.
+	bot := thread.ResolverType == "Bot" || (thread.ResolverType == "" && strings.HasSuffix(strings.ToLower(thread.ResolvedBy), "[bot]"))
+	return isViewer(Author{Login: thread.ResolvedBy, Bot: bot}, viewer)
 }
 
 func pollerResolved(thread Thread, viewer string) bool {

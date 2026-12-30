@@ -121,6 +121,11 @@ func TestIgnoredReviewKeepsChangeRequestsAndOpenThreads(t *testing.T) {
 	if ignored(review, polled) != "" {
 		t.Fatal("a poller-resolved thread with later trusted pushback was treated as answered")
 	}
+	settings.ReopenCap = 2
+	capped := flow.Slice{ID: "S1", ThreadReopens: map[string]flow.ThreadReopen{"T2": {Count: 2, AskFlagID: "F1"}}}
+	if reason, err := ignoredReview(review, settings, capped, polled, canWrite); err != nil || reason != noFindingsReason {
+		t.Fatalf("a capped thread started rework through the review body: %q, %v", reason, err)
+	}
 	person := review
 	person.Author = Author{Login: "pat", Person: true}
 	if ignored(person, &Activity{}) != "" || ignoredConversation(person.Comment, settings) != "" {

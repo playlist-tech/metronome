@@ -359,3 +359,70 @@ func TestPollRaisesANewCapAskWhenTheThreadIsReopenedPastTheCapAfterAClear(t *tes
 		t.Fatalf("%d open cap asks, want 1", open)
 	}
 }
+
+// approveCurrentHead records an approval on the PR head and polls until the slice is approved.
+func (test *commandPoll) approveCurrentHead() {
+	test.t.Helper()
+	test.clock = test.clock.Add(time.Minute)
+	test.snap.HeadChecks = github.ChecksSuccess
+	test.snap.Reviews = []github.Review{{ID: "approved", Author: "rev", State: github.ReviewApproved, CommitSHA: test.snap.HeadSHA, SubmittedAt: test.clock}}
+	for range 4 {
+		pollOnce(test.t, test)
+		if slice(test.t, test.engine).Status == flow.SliceApproved {
+			return
+		}
+	}
+	test.t.Fatalf("slice not approved: %s", slice(test.t, test.engine).Status)
+}
+
+func TestPollApprovedSliceCountsPushbackOnPollerResolvedThread(t *testing.T) {
+	poll := resolvedAfterRework(t, flow.PartialReviewSettings{})
+	poll.approveCurrentHead()
+	poll.pushback("CT1", github.Author{Login: "pat", Person: true})
+	var seen []string
+	for range 3 {
+		seen = append(seen, pollOnce(t, poll)...)
+	}
+	if got := slice(t, poll.engine).ThreadReopens["TP"]; got.Count != 1 || got.CommentID != "CT1" {
+		t.Fatalf("reopening on an approved slice not counted: %+v (events %v)", got, seen)
+	}
+	if poll.reviews.unresolutions != 1 || poll.reviews.activity.Threads[0].Resolved {
+		t.Fatalf("thread not reopened on GitHub: %d", poll.reviews.unresolutions)
+	}
+}
+
+func TestPollApprovedSliceAtTheCapAsksTheOwner(t *testing.T) {
+	poll := resolvedAfterRework(t, flow.PartialReviewSettings{ReopenCap: new(1)})
+	person := github.Author{Login: "pat", Person: true}
+	poll.pushback("CT1", person)
+	var seen []string
+	for range 3 {
+		seen = append(seen, pollOnce(t, poll)...)
+		if slices.Contains(seen, "review-rework") {
+			break
+		}
+	}
+	if !slices.Contains(seen, "review-rework") {
+		t.Fatalf("no rework: %v", seen)
+	}
+	poll.settleAddressed()
+	poll.approveCurrentHead()
+	poll.pushback("CTX", person)
+	for range 3 {
+		if events := pollOnce(t, poll); slices.Contains(events, "review-rework") {
+			t.Fatalf("rework started past the cap: %v", events)
+		}
+	}
+	flagID := slice(t, poll.engine).ThreadReopens["TP"].AskFlagID
+	if flagID == "" {
+		t.Fatal("an approved slice with capped pushback raised no owner ask")
+	}
+	poll.eng().View(func(s *flow.State) {
+		if f := s.Flags[flagID]; f == nil || f.Closed || f.Ask != flow.AskDecide {
+			t.Fatalf("flag %+v", f)
+		}
+	})
+	if poll.reviews.unresolutions != 1 || !poll.reviews.activity.Threads[0].Resolved {
+		t.Fatalf("a capped thread was reopened on GitHub: %d", poll.reviews.unresolutions)
+	}
+}
