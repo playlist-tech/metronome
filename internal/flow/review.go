@@ -309,6 +309,14 @@ const (
 	ResolveNone = "none"
 )
 
+// Resolved-reply modes for review.resolved_replies. The default, ignore, is
+// stored empty so event logs recorded before the setting existed replay unchanged.
+const (
+	ResolvedRepliesIgnore = "ignore"
+	ResolvedRepliesPoller = "poller"
+	ResolvedRepliesAny    = "any"
+)
+
 const (
 	DefaultReopenCap = 2
 	MinReopenCap     = 1
@@ -327,6 +335,7 @@ type ReviewSettings struct {
 	QuietSeconds                    int      `json:"quiet_seconds"`
 	HoldAskAfterSeconds             int      `json:"hold_ask_after_seconds"`
 	ReopenCap                       int      `json:"reopen_cap"`
+	ResolvedReplies                 string   `json:"resolved_replies,omitempty"`
 	Trust                           string   `json:"trust"`
 	Logins                          []string `json:"logins,omitempty"`
 	TrustedBots                     []string `json:"trusted_bots"`
@@ -340,6 +349,14 @@ type ReviewSettings struct {
 
 	AIReviewerAliases   map[string][]string `json:"ai_reviewer_aliases,omitempty"`
 	AIReviewerCheckRuns bool                `json:"ai_reviewer_check_runs,omitempty"`
+}
+
+// ResolvedRepliesMode is review.resolved_replies with the stored empty default read as ignore.
+func (s ReviewSettings) ResolvedRepliesMode() string {
+	if s.ResolvedReplies == "" {
+		return ResolvedRepliesIgnore
+	}
+	return s.ResolvedReplies
 }
 
 func DefaultReviewSettings() ReviewSettings {
@@ -428,6 +445,7 @@ type PartialReviewSettings struct {
 	QuietSeconds                    *int         `json:"quiet_seconds,omitempty"`
 	HoldAskAfterSeconds             *int         `json:"hold_ask_after_seconds,omitempty"`
 	ReopenCap                       *int         `json:"reopen_cap,omitempty"`
+	ResolvedReplies                 *string      `json:"resolved_replies,omitempty"`
 	Trust                           *string      `json:"trust,omitempty"`
 	Logins                          *[]string    `json:"logins,omitempty"`
 	TrustedBots                     *[]string    `json:"trusted_bots,omitempty"`
@@ -720,6 +738,16 @@ func (p PartialReviewSettings) MergeWith(settings ReviewSettings, issues *valida
 			settings.ReopenCap = limit
 		} else if issues.Add(validation.Path(path, "reopen_cap"), fail(CodeInvalid, "review reopen_cap must be between %d and %d", MinReopenCap, MaxReopenCap)) {
 			return settings
+		}
+	}
+	if p.ResolvedReplies != nil {
+		switch *p.ResolvedReplies {
+		case "", ResolvedRepliesIgnore, ResolvedRepliesPoller, ResolvedRepliesAny:
+			settings.ResolvedReplies = *p.ResolvedReplies
+		default:
+			if issues.Add(validation.Path(path, "resolved_replies"), fail(CodeInvalid, "review resolved_replies must be ignore, poller or any")) {
+				return settings
+			}
 		}
 	}
 	if p.Trust != nil {

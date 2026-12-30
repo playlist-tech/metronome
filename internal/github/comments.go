@@ -381,12 +381,13 @@ func openedByBot(thread Thread, settings flow.ReviewSettings) bool {
 	})
 }
 
-func answeredOpen(thread Thread, answered []flow.AnsweredThread, viewer string, reopens func(Comment) (bool, error)) (bool, error) {
-	if settledResolved(thread, viewer) {
+func answeredOpen(thread Thread, answered []flow.AnsweredThread, settings flow.ReviewSettings, viewer string, reopens func(Comment) (bool, error)) (bool, error) {
+	if settledResolved(thread, settings, viewer) {
 		return false, nil
 	}
 	reply := -1
-	if pollerResolved(thread, viewer) {
+	eligible := reopenEligible(thread, settings, viewer)
+	if eligible {
 		reply = latestOwnReply(thread, viewer)
 	} else if entry := slices.IndexFunc(answered, func(a flow.AnsweredThread) bool { return a.Thread == thread.ID }); entry >= 0 {
 		reply = slices.IndexFunc(thread.Comments, func(c Comment) bool { return c.ID == answered[entry].Reply })
@@ -395,9 +396,8 @@ func answeredOpen(thread Thread, answered []flow.AnsweredThread, viewer string, 
 		return false, nil
 	}
 	at := thread.Comments[reply].CreatedAt
-	strict := pollerResolved(thread, viewer)
 	for index, comment := range thread.Comments {
-		if index == reply || comment.CreatedAt.Before(at) || (strict && !comment.CreatedAt.After(at)) {
+		if index == reply || comment.CreatedAt.Before(at) || (eligible && !comment.CreatedAt.After(at)) {
 			continue
 		}
 		if ok, err := reopens(comment); ok || err != nil {
@@ -526,7 +526,7 @@ func commandsToRecord(sl flow.Slice, settings flow.ReviewSettings, activity *Act
 		return nil
 	}
 	for _, thread := range activity.Threads {
-		if !includeResolved && settledResolved(thread, activity.Viewer) {
+		if !includeResolved && settledResolved(thread, settings, activity.Viewer) {
 			continue
 		}
 		if reopenCapped(sl, settings, thread, activity.Viewer) {
@@ -890,10 +890,10 @@ func collectReviewEntries(sl flow.Slice, settings flow.ReviewSettings, activity 
 		return scope.owned[comment.ID] || (live && comment.CreatedAt.After(scope.cutoff))
 	}
 	for _, thread := range activity.Threads {
-		if settledResolved(thread, activity.Viewer) {
+		if settledResolved(thread, settings, activity.Viewer) {
 			continue
 		}
-		answered, err := answeredOpen(thread, sl.ReviewAnswered, activity.Viewer, func(comment Comment) (bool, error) {
+		answered, err := answeredOpen(thread, sl.ReviewAnswered, settings, activity.Viewer, func(comment Comment) (bool, error) {
 			return Counted(comment, settings, sl, activity, canWrite)
 		})
 		if err != nil {

@@ -2447,25 +2447,36 @@ is not unanswered feedback: it is left out of rework feedback and run briefs, do
 readiness and does not refuse Metronome's merge, until a later comment counts against it. For rework, a
 later comment counts when it is trusted feedback under the usual rules; for readiness and the merge gate,
 any later comment other than Metronome's own reply counts.
-A thread the poller itself resolved after its reply (GitHub reports `resolvedBy` as the poller's viewer login,
-and the thread holds a Metronome reply; a resolver whose own reported type is a bot, or, with no reported type,
-whose login ends in `[bot]`, matches the viewer login with or without the `[bot]` suffix, and any other resolver
-matches only the exact viewer login) is treated the same way: the thread reopens when a later comment
-counts against it, so a trusted reviewer's pushback is acted on instead of ignored. The poller unresolves the
-thread on GitHub and records the forward-only `review_thread_reopened` event naming the thread and the
-triggering comment; a failed unresolve is reported in poll health and retried, and the decision does not wait
-for it. A thread resolved by anyone else, or one whose resolver GitHub does not report (noted in poll health),
-stays answered, and an untrusted later comment never reopens it. `review.reopen_cap` (an integer from 1 to 20,
-default 2, inherited like the other review settings) bounds how many times one slice reopens one thread. Past
-the cap no rework or review entry starts for that thread and the item owner gets exactly one decide ask naming
-the thread and the reopen count; the ask clears on an answer or when someone other than the poller resolves
-the thread. The same reopening, counting and cap ask run for an approved slice and for a PR-open slice whose
-ready for review is held or that waits on triage, before anything there acts on the pushback, so pushback on a
-thread the poller resolved is never left unseen or uncounted. A trusted bot's no-findings review body does not start rework
-through a thread past the cap. GitHub reports the resolver's actor type with its login, and only the
-resolver's own identity decides whether it is a bot, never the viewer's: a resolver reported as a bot (or, with
-no reported type, one whose login ends in `[bot]`) counts as the poller when it matches the app, so a person
-whose login equals the app's slug is a person and their resolution is respected.
+A resolved thread is answered whatever comes after it unless `review.resolved_replies` says otherwise.
+`review.resolved_replies` (inherited like the other review settings) is one of:
+- `ignore` (the default, stored empty so logs recorded before the setting existed replay unchanged): every
+  resolved thread stays answered whatever comes after it. Nothing is reopened, no thread is unresolved on
+  GitHub, no `review_thread_reopened` event or reopen count is recorded, no decide ask is raised and
+  `review.reopen_cap` has no effect.
+- `poller`: a thread the poller itself resolved after its reply (GitHub reports `resolvedBy` as the poller's
+  viewer login, and the thread holds a Metronome reply; a resolver whose own reported type is a bot, or, with no
+  reported type, whose login ends in `[bot]`, matches the viewer login with or without the `[bot]` suffix, and
+  any other resolver matches only the exact viewer login) reopens when a trusted comment strictly later than
+  the poller's latest reply counts against it. A thread resolved by anyone else stays answered; one whose
+  resolver GitHub does not report fails closed, stays answered and is noted in poll health.
+- `any`: every resolved thread that holds a Metronome reply reopens on a trusted comment strictly later than
+  the poller's latest reply, whoever resolved it (a person, the reviewer bot or the poller); the resolver is
+  not read. A resolved thread with no Metronome reply has no answer to count pushback from and stays answered.
+Under `poller` and `any`, an untrusted later comment never reopens a thread. A reopened thread's pushback is
+acted on instead of ignored: the poller unresolves the thread on GitHub and records the forward-only
+`review_thread_reopened` event naming the thread and the triggering comment; a failed unresolve is reported in
+poll health and retried, and the decision does not wait for it. `review.reopen_cap` (an integer from 1 to 20,
+default 2, inherited like the other review settings) bounds how many times one slice reopens one thread under
+`poller` and `any`. Past the cap no rework or review entry starts for that thread and the item owner gets
+exactly one decide ask naming the thread and the reopen count; the ask clears on an answer or, under `poller`,
+when someone other than the poller resolves the thread. The same reopening, counting and cap ask run for an
+approved slice and for a PR-open slice whose ready for review is held or that waits on triage, before anything
+there acts on the pushback, so under `poller` or `any` pushback on a reopen-eligible thread is never left
+unseen or uncounted. A trusted bot's no-findings review body does not start rework through a thread past the
+cap. Under `poller`, GitHub reports the resolver's actor type with its login, and only the resolver's own
+identity decides whether it is a bot, never the viewer's: a resolver reported as a bot (or, with no reported
+type, one whose login ends in `[bot]`) counts as the poller when it matches the app, so a person whose login
+equals the app's slug is a person and their resolution is respected.
 The triage and standing-approval rules below extend these conventions to held and approved PRs.
 
 ### Review command tracking
@@ -2530,7 +2541,7 @@ The triage and standing-approval rules below extend these conventions to held an
   unanswered threads remain held and use quiet-period triage or a triage-off owner ask.
 - Trusted feedback counts by state, not by time. While a slice's PR is open, every unresolved, resolvable
   review thread started by a trusted author counts whenever it was posted, and stops counting when resolved
-  or answered, including an addressed reply on a thread `review.resolve` left open or a thread the poller viewer resolved, unless a later trusted comment reopens it. A fix command counts once, deduplicated by comment or review ID: a command already in the
+  or answered, including an addressed reply on a thread `review.resolve` left open or any resolved thread, unless `review.resolved_replies` (`poller` or `any`) lets a later trusted comment reopen it. A fix command counts once, deduplicated by comment or review ID: a command already in the
   slice's recorded review commands, or carried by an earlier rework (`carried_commands`, set from the
   rework's `command_id`), does not trigger again; any other is carried by the next rework regardless of its
   age. A plain trusted comment or review body without the command starts rework only through the quiet period, and

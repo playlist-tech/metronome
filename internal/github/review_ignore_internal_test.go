@@ -108,6 +108,7 @@ func TestIgnoredReviewKeepsChangeRequestsAndOpenThreads(t *testing.T) {
 	if !pollerResolved(polled.Threads[0], polled.Viewer) {
 		t.Fatal("fixture is not a poller-resolved thread")
 	}
+	settings.ResolvedReplies = flow.ResolvedRepliesPoller
 	if ignored(review, polled) != noFindingsReason {
 		t.Fatal("a poller-resolved thread with no later comment kept the review counted")
 	}
@@ -121,6 +122,11 @@ func TestIgnoredReviewKeepsChangeRequestsAndOpenThreads(t *testing.T) {
 	if ignored(review, polled) != "" {
 		t.Fatal("a poller-resolved thread with later trusted pushback was treated as answered")
 	}
+	settings.ResolvedReplies = ""
+	if ignored(review, polled) != noFindingsReason {
+		t.Fatal("under ignore, later trusted pushback on a resolved thread kept the review counted")
+	}
+	settings.ResolvedReplies = flow.ResolvedRepliesPoller
 	settings.ReopenCap = 2
 	capped := flow.Slice{ID: "S1", ThreadReopens: map[string]flow.ThreadReopen{"T2": {Count: 2, AskFlagID: "F1"}}}
 	if reason, err := ignoredReview(review, settings, capped, polled, canWrite); err != nil || reason != noFindingsReason {

@@ -237,6 +237,7 @@ var reviewFields = []settingField[PartialReviewSettings, ReviewSettings]{
 	scalarSetting("review.quiet_period", func(p *PartialReviewSettings) **int { return &p.QuietSeconds }, func(s *ReviewSettings) *int { return &s.QuietSeconds }),
 	scalarSetting("review.hold_ask_after", func(p *PartialReviewSettings) **int { return &p.HoldAskAfterSeconds }, func(s *ReviewSettings) *int { return &s.HoldAskAfterSeconds }),
 	scalarSetting("review.reopen_cap", func(p *PartialReviewSettings) **int { return &p.ReopenCap }, func(s *ReviewSettings) *int { return &s.ReopenCap }),
+	scalarSetting("review.resolved_replies", func(p *PartialReviewSettings) **string { return &p.ResolvedReplies }, func(s *ReviewSettings) *string { return &s.ResolvedReplies }),
 	reviewTrustField(),
 	setting("review.trusted_bots", func(p *PartialReviewSettings) **[]string { return &p.TrustedBots }, func(s *ReviewSettings) *[]string { return &s.TrustedBots }, slices.Equal[[]string]),
 	setting("review.required_ai_reviewers", func(p *PartialReviewSettings) **[]string { return &p.RequiredAIReviewers }, func(s *ReviewSettings) *[]string { return &s.RequiredAIReviewers }, slices.Equal[[]string]),

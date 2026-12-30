@@ -24,6 +24,11 @@ func (test *commandPoll) pollerResolved(resolver string, later github.Author) {
 	}}}
 }
 
+// quietReplies is a review setting with no quiet period and the given review.resolved_replies mode.
+func quietReplies(mode string) flow.PartialReviewSettings {
+	return flow.PartialReviewSettings{QuietSeconds: new(0), ResolvedReplies: &mode}
+}
+
 func (test *commandPoll) rawPoll() github.PollResult {
 	test.t.Helper()
 	result, err := test.poller.Once(test.t.Context())
@@ -38,7 +43,7 @@ func recordedEvent(result github.PollResult, event string) bool {
 }
 
 func TestPollReopensPollerResolvedThreadOnTrustedPushback(t *testing.T) {
-	test := newCommandPollWithReviewDefaults(t, true, flow.PartialReviewSettings{QuietSeconds: new(0)})
+	test := newCommandPollWithReviewDefaults(t, true, quietReplies(flow.ResolvedRepliesPoller))
 	test.pollerResolved("example[bot]", github.Author{Login: "sam", Person: true})
 	result := test.rawPoll()
 	if !recordedEvent(result, "review-thread-reopened") || len(result.Errors) != 0 || test.reviews.unresolutions != 1 {
@@ -69,7 +74,7 @@ func TestPollReopensThreadResolvedByTheAppByResolverIdentity(t *testing.T) {
 		"no type, suffixed login":  {"example[bot]", ""},
 	} {
 		t.Run(name, func(t *testing.T) {
-			test := newCommandPollWithReviewDefaults(t, true, flow.PartialReviewSettings{QuietSeconds: new(0)})
+			test := newCommandPollWithReviewDefaults(t, true, quietReplies(flow.ResolvedRepliesPoller))
 			test.pollerResolved(tc.resolver, github.Author{Login: "sam", Person: true})
 			test.reviews.activity.Threads[0].ResolverType = tc.kind
 			result := test.rawPoll()
@@ -83,7 +88,7 @@ func TestPollReopensThreadResolvedByTheAppByResolverIdentity(t *testing.T) {
 	}
 	for name, kind := range map[string]string{"user type": "User", "no type": ""} {
 		t.Run("person named like the app, "+name, func(t *testing.T) {
-			test := newCommandPollWithReviewDefaults(t, true, flow.PartialReviewSettings{QuietSeconds: new(0)})
+			test := newCommandPollWithReviewDefaults(t, true, quietReplies(flow.ResolvedRepliesPoller))
 			test.pollerResolved("example", github.Author{Login: "sam", Person: true})
 			test.reviews.activity.Threads[0].ResolverType = kind
 			result := test.rawPoll()
@@ -92,7 +97,7 @@ func TestPollReopensThreadResolvedByTheAppByResolverIdentity(t *testing.T) {
 			}
 		})
 	}
-	test := newCommandPollWithReviewDefaults(t, true, flow.PartialReviewSettings{QuietSeconds: new(0)})
+	test := newCommandPollWithReviewDefaults(t, true, quietReplies(flow.ResolvedRepliesPoller))
 	test.pollerResolved("example", github.Author{Login: "stranger-bot", Bot: true})
 	test.reviews.activity.Threads[0].ResolverType = "Bot"
 	if result := test.rawPoll(); recordedEvent(result, "review-thread-reopened") || test.reviews.unresolutions != 0 {
@@ -112,7 +117,7 @@ func TestPollLeavesOtherResolutionsAnswered(t *testing.T) {
 		"resolver unreadable, fail closed": {"", github.Author{Login: "sam", Person: true}, true},
 	} {
 		t.Run(name, func(t *testing.T) {
-			test := newCommandPollWithReviewDefaults(t, true, flow.PartialReviewSettings{QuietSeconds: new(0)})
+			test := newCommandPollWithReviewDefaults(t, true, quietReplies(flow.ResolvedRepliesPoller))
 			test.pollerResolved(tc.resolver, tc.later)
 			result := test.rawPoll()
 			if recordedEvent(result, "review-thread-reopened") || test.reviews.unresolutions != 0 || len(slice(t, test.engine).ThreadReopens) != 0 {
@@ -129,7 +134,7 @@ func TestPollLeavesOtherResolutionsAnswered(t *testing.T) {
 }
 
 func TestPollFailedUnresolveIsReportedAndRetried(t *testing.T) {
-	test := newCommandPollWithReviewDefaults(t, true, flow.PartialReviewSettings{QuietSeconds: new(0)})
+	test := newCommandPollWithReviewDefaults(t, true, quietReplies(flow.ResolvedRepliesPoller))
 	test.pollerResolved("example[bot]", github.Author{Login: "sam", Person: true})
 	test.reviews.unresolveErr = errors.New("write refused")
 	result := test.rawPoll()
@@ -150,9 +155,14 @@ func TestPollFailedUnresolveIsReportedAndRetried(t *testing.T) {
 }
 
 // resolvedAfterRework drives a slice through a trusted thread, a rework, and an
-// addressed reply the poller posts and resolves.
+// addressed reply the poller posts and resolves. An unset review.resolved_replies
+// runs under poller.
 func resolvedAfterRework(t *testing.T, review flow.PartialReviewSettings) *commandPoll {
 	t.Helper()
+	if review.ResolvedReplies == nil {
+		// These tests drive the reopening path, which only review.resolved_replies poller or any turns on.
+		review.ResolvedReplies = new(flow.ResolvedRepliesPoller)
+	}
 	poll := newCommandPollWithReviewDefaults(t, true, review)
 	poll.clock = poll.clock.Add(time.Minute)
 	poll.reviews.activity.Threads = []github.Thread{{ID: "TP", Path: "app.go", Line: 1, Comments: []github.Comment{{ID: "CP", Author: github.Author{Login: "pat", Person: true}, Body: "Add tests", URL: "https://example.com/CP", CreatedAt: poll.clock}}}}

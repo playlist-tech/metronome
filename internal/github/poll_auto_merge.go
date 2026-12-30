@@ -78,7 +78,7 @@ func (p Poller) autoMergePass(ctx context.Context, sl flow.Slice, board api.Boar
 		if evidence.Kind != pr.ApprovedKind {
 			return target, preview, flow.ErrApprovalDenied
 		}
-		candidate := MergeTarget{Host: host, Repo: pr.Repo, Number: pr.Number, Head: pr.HeadSHA, Approvers: sibling.Approvers, Delegates: policy.Approvers, RequiredAI: review.RequiredAIReviewers, RequiredAIAliases: review.AIReviewerAliases, AICheckRuns: review.AIReviewerCheckRuns, ClassicProtection: policy.ClassicProtection, RequireChecksRead: true, Answered: sibling.ReviewAnswered}
+		candidate := MergeTarget{Host: host, Repo: pr.Repo, Number: pr.Number, Head: pr.HeadSHA, Approvers: sibling.Approvers, Delegates: policy.Approvers, RequiredAI: review.RequiredAIReviewers, RequiredAIAliases: review.AIReviewerAliases, AICheckRuns: review.AIReviewerCheckRuns, ClassicProtection: policy.ClassicProtection, RequireChecksRead: true, Answered: sibling.ReviewAnswered, ResolvedReplies: review.ResolvedReplies}
 		checked, err := p.Merger.MergePreview(ctx, candidate)
 		if err != nil {
 			return target, preview, err

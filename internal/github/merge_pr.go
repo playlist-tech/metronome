@@ -42,6 +42,8 @@ type MergeTarget struct {
 	AICheckRuns       bool
 	ClassicProtection string
 	Answered          []flow.AnsweredThread
+	// ResolvedReplies is the workstream's review.resolved_replies; empty means ignore.
+	ResolvedReplies string
 }
 
 type MergePreview struct {
@@ -163,8 +165,9 @@ func (g GH) manualMergeReviews(ctx context.Context, target MergeTarget, snap *Sn
 		return mergeRefusal("GitHub has not approved the required reviews")
 	}
 	activity := read.Activity
+	settings := flow.ReviewSettings{ResolvedReplies: target.ResolvedReplies}
 	for _, thread := range activity.Threads {
-		if answered, _ := answeredOpen(thread, target.Answered, activity.Viewer, notOwnReply(activity.Viewer)); !settledResolved(thread, activity.Viewer) && !answered {
+		if answered, _ := answeredOpen(thread, target.Answered, settings, activity.Viewer, notOwnReply(activity.Viewer)); !settledResolved(thread, settings, activity.Viewer) && !answered {
 			return mergeRefusal("a review thread is unresolved")
 		}
 	}

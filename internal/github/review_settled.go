@@ -130,7 +130,7 @@ func repliedThread(thread Thread, settings flow.ReviewSettings, sl flow.Slice, o
 }
 
 func openThread(thread Thread, settings flow.ReviewSettings, sl flow.Slice, owner string, snap *Snapshot, activity *Activity, canWrite func(string) (bool, error)) (*Comment, bool, error) {
-	if settledResolved(thread, activity.Viewer) || len(thread.Comments) == 0 || reopenCapped(sl, settings, thread, activity.Viewer) {
+	if settledResolved(thread, settings, activity.Viewer) || len(thread.Comments) == 0 || reopenCapped(sl, settings, thread, activity.Viewer) {
 		return nil, false, nil
 	}
 	author := flow.NormalizeBotLogin(activity.Author.Login)

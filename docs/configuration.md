@@ -2931,4 +2931,26 @@ to an older binary requires the pre-upgrade backup. See [scope and recovery enfo
 
 ### `review.reopen_cap`
 
-`review.reopen_cap` is an integer from 1 to 20 (default 2) set with `workstream set NAME --reopen-cap N` and restored with `workstream set NAME --inherit review.reopen_cap`. It inherits like the other review settings and `workstream show` prints it as `Reopen cap: N (source)` and `workstream list` as `reopen-cap:N`. It bounds how many times Metronome reopens one review thread on one slice after a trusted reviewer disputes a reply on a thread the poller resolved under `review.resolve` (`all` or `bots`). Past the cap no rework starts for that thread and the item owner gets one decide ask. A thread resolved by a person, or by the reviewer bot itself, is never reopened.
+### `review.resolved_replies`
+
+`review.resolved_replies` decides whether a trusted reviewer's reply on a review thread that is already
+resolved, strictly later than Metronome's latest reply in it, reopens the thread. It is one of:
+
+- `ignore` (default): a resolved thread stays answered whatever comes after it, as it always has. Nothing is
+  reopened or unresolved on GitHub, no reopen is counted and no decide ask is raised; `review.reopen_cap` has
+  no effect. The default is stored empty, so logs recorded before the setting existed replay unchanged.
+- `poller`: only threads the poller itself resolved (under `review.resolve` `all` or `bots`) reopen. A thread
+  resolved by a person, or by the reviewer bot itself, stays answered, and one whose resolver GitHub does not
+  report stays answered and is noted in poll health.
+- `any`: every resolved thread that holds a Metronome reply reopens, whoever resolved it: a person, the
+  reviewer bot or the poller.
+
+An untrusted later reply never reopens a thread. Any other value is refused. Set it with
+`workstream set NAME --resolved-replies ignore|poller|any` and restore inheritance with
+`workstream set NAME --inherit review.resolved_replies`. It inherits like the other review settings; `workstream show` prints it as `Resolved replies: MODE (source)`,
+`workstream list` adds `resolved-replies:MODE` when it is not `ignore`, and the `--json` output of both carries
+`resolved_replies` when it is set and its source under `review.resolved_replies`.
+
+### `review.reopen_cap`
+
+`review.reopen_cap` is an integer from 1 to 20 (default 2) set with `workstream set NAME --reopen-cap N` and restored with `workstream set NAME --inherit review.reopen_cap`. It inherits like the other review settings and `workstream show` prints it as `Reopen cap: N (source)` and `workstream list` as `reopen-cap:N`. Under `review.resolved_replies` `poller` or `any` it bounds how many times Metronome reopens one review thread on one slice after a trusted reviewer disputes a resolved thread. Past the cap no rework starts for that thread and the item owner gets one decide ask. Under the `ignore` default nothing is reopened, so the cap has no effect.

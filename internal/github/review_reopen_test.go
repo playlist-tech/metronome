@@ -20,34 +20,51 @@ func reopenThread(resolvedBy string, laterAuthor Author) Thread {
 	}}
 }
 
-func TestPollerResolvedThreadReopensOnTrustedPushback(t *testing.T) {
+func resolvedReplies(mode string) flow.ReviewSettings {
+	settings := flow.DefaultReviewSettings()
+	settings.ResolvedReplies = mode
+	return settings
+}
+
+func TestResolvedThreadReopensOnTrustedPushbackByMode(t *testing.T) {
 	counted := func(Comment) (bool, error) { return true, nil }
 	reviewer := Author{Login: "reviewer", Person: true}
 	cases := []struct {
-		name       string
-		thread     Thread
-		wantAnswer bool
+		name   string
+		thread Thread
+		// answered under ignore, poller and any
+		ignore, poller, any bool
 	}{
-		{"poller resolved, reviewer pushback", reopenThread("metronome", reviewer), false},
-		{"person resolved", reopenThread("someone", reviewer), true},
-		{"unreadable resolver", reopenThread("", reviewer), true},
+		{"poller resolved, reviewer pushback", reopenThread("metronome", reviewer), true, false, false},
+		{"person resolved", reopenThread("someone", reviewer), true, true, false},
+		{"unreadable resolver", reopenThread("", reviewer), true, true, false},
 	}
 	for _, tc := range cases {
-		got, err := answeredOpen(tc.thread, nil, "metronome", counted)
-		got = got || settledResolved(tc.thread, "metronome")
-		if err != nil || got != tc.wantAnswer {
-			t.Fatalf("%s: answered %v err %v", tc.name, got, err)
+		for mode, want := range map[string]bool{"": tc.ignore, flow.ResolvedRepliesIgnore: tc.ignore, flow.ResolvedRepliesPoller: tc.poller, flow.ResolvedRepliesAny: tc.any} {
+			settings := resolvedReplies(mode)
+			got, err := answeredOpen(tc.thread, nil, settings, "metronome", counted)
+			got = got || settledResolved(tc.thread, settings, "metronome")
+			if err != nil || got != want {
+				t.Fatalf("%s under %q: answered %v err %v, want %v", tc.name, mode, got, err, want)
+			}
 		}
 	}
 	untrusted := func(Comment) (bool, error) { return false, nil }
-	if got, _ := answeredOpen(reopenThread("metronome", reviewer), nil, "metronome", untrusted); !got {
-		t.Fatal("untrusted comment reopened the thread")
+	for _, mode := range []string{flow.ResolvedRepliesPoller, flow.ResolvedRepliesAny} {
+		for _, resolver := range []string{"metronome", "someone"} {
+			settings := resolvedReplies(mode)
+			thread := reopenThread(resolver, reviewer)
+			got, _ := answeredOpen(thread, nil, settings, "metronome", untrusted)
+			if !got && !settledResolved(thread, settings, "metronome") {
+				t.Fatalf("untrusted comment reopened the thread resolved by %s under %s", resolver, mode)
+			}
+		}
 	}
 }
 
 func TestReopenCappedUsesRecordedCount(t *testing.T) {
 	thread := reopenThread("metronome", Author{Login: "reviewer", Person: true})
-	settings := flow.DefaultReviewSettings()
+	settings := resolvedReplies(flow.ResolvedRepliesPoller)
 	sl := flow.Slice{ThreadReopens: map[string]flow.ThreadReopen{"T1": {Count: 1}}}
 	if reopenCapped(sl, settings, thread, "metronome") {
 		t.Fatal("capped below the cap")
@@ -58,6 +75,12 @@ func TestReopenCappedUsesRecordedCount(t *testing.T) {
 	}
 	if reopenCapped(sl, settings, reopenThread("someone", Author{}), "metronome") {
 		t.Fatal("a person's resolution is capped")
+	}
+	if !reopenCapped(sl, resolvedReplies(flow.ResolvedRepliesAny), reopenThread("someone", Author{}), "metronome") {
+		t.Fatal("a person's resolution is not capped under any")
+	}
+	if reopenCapped(sl, flow.DefaultReviewSettings(), thread, "metronome") {
+		t.Fatal("the reopen cap applied under ignore")
 	}
 }
 
@@ -74,6 +97,7 @@ func TestStatusCommentListsReopenedAndCappedThreads(t *testing.T) {
 	answer := reopenedComment("C2", "example", true, "Fixed.\n"+replyMarker+" r1 C1 -->", 1)
 	pushback := reopenedComment("C3", "sam", false, "Not fixed", 2)
 	sl, settings, snap, read := reopenedFixture(opener, answer, pushback)
+	settings.ResolvedReplies = flow.ResolvedRepliesPoller
 	read.Activity.Threads[0].Resolved, read.Activity.Threads[0].ResolvedBy = true, "example[bot]"
 	now := pushback.CreatedAt.Add(time.Hour)
 	sl.Status, sl.Rework, sl.ReviewComments = flow.SliceQueued, true, []flow.ReviewComment{{ID: "T1"}}
@@ -108,7 +132,7 @@ func TestLiveReviewEntriesHonorTheReopenCap(t *testing.T) {
 		{ID: "C2", Author: Author{Login: "example[bot]", Bot: true}, Body: "Added.\n" + replyMarker + " r1 C1 -->", CreatedAt: at.Add(-20 * time.Minute)},
 		{ID: "C3", Author: Author{Login: "sam", Person: true}, Body: "That does not fix it", CreatedAt: at.Add(-10 * time.Minute)},
 	}}
-	settings := flow.DefaultReviewSettings()
+	settings := resolvedReplies(flow.ResolvedRepliesPoller)
 	read := func(reopens map[string]flow.ThreadReopen) []string {
 		t.Helper()
 		activity := &Activity{Viewer: "example[bot]", HeadSHA: "head", Visibility: "PRIVATE", Author: Author{Login: "pat"}, Threads: []Thread{thread}}
@@ -132,6 +156,10 @@ func TestLiveReviewEntriesHonorTheReopenCap(t *testing.T) {
 	if got := read(map[string]flow.ThreadReopen{"T1": {Count: settings.ReopenCap, CommentID: "C3"}}); !slices.Equal(got, []string{"T1"}) {
 		t.Fatalf("the last recorded reopening gave %v, want T1", got)
 	}
+	settings = flow.DefaultReviewSettings()
+	if got := read(nil); len(got) != 0 {
+		t.Fatalf("a poller-resolved thread gave live entries %v under ignore", got)
+	}
 }
 
 func TestResolverIsViewerKeysOnTheResolversIdentity(t *testing.T) {
@@ -143,6 +171,7 @@ func TestResolverIsViewerKeysOnTheResolversIdentity(t *testing.T) {
 	}{
 		"the app resolved it":                  {thread("example", "Bot"), "example[bot]", true},
 		"the app resolved it, suffixed login":  {thread("example[bot]", "Bot"), "example[bot]", true},
+		"the app resolved it, reported User":   {thread("example[bot]", "User"), "example[bot]", true},
 		"person named like the app (User)":     {thread("example", "User"), "example[bot]", false},
 		"type unreported, suffixed bot login":  {thread("example[bot]", ""), "example[bot]", true},
 		"type unreported, plain login":         {thread("example", ""), "example[bot]", false},
@@ -173,7 +202,7 @@ func TestResolverIsViewerKeysOnTheResolversIdentity(t *testing.T) {
 	slug := reopenThread("example", Author{Login: "reviewer", Person: true})
 	slug.ResolverType = "User"
 	slug.Comments[1].Author = Author{Login: "example[bot]", Bot: true}
-	if pollerResolved(slug, "example[bot]") || !settledResolved(slug, "example[bot]") {
+	if pollerResolved(slug, "example[bot]") || !settledResolved(slug, resolvedReplies(flow.ResolvedRepliesPoller), "example[bot]") {
 		t.Fatal("a User-typed resolver named like the app's slug read as the poller")
 	}
 }
@@ -214,10 +243,15 @@ func TestParsedAppResolutionReopensOnPushback(t *testing.T) {
 		if got := pollerResolved(thread, activity.Viewer); got != want.poller {
 			t.Errorf("%s: pollerResolved = %v, want %v (resolver %q typed %q)", thread.ID, got, want.poller, thread.ResolvedBy, thread.ResolverType)
 		}
-		answered, err := answeredOpen(thread, nil, activity.Viewer, counted)
-		answered = answered || settledResolved(thread, activity.Viewer)
+		settings := resolvedReplies(flow.ResolvedRepliesPoller)
+		answered, err := answeredOpen(thread, nil, settings, activity.Viewer, counted)
+		answered = answered || settledResolved(thread, settings, activity.Viewer)
 		if err != nil || answered != want.answered {
 			t.Errorf("%s: answered = %v err %v, want %v", thread.ID, answered, err, want.answered)
+		}
+		// Under ignore, the default, every resolved thread stays answered whoever resolved it.
+		if !settledResolved(thread, flow.DefaultReviewSettings(), activity.Viewer) {
+			t.Errorf("%s: a resolved thread was not answered under ignore", thread.ID)
 		}
 	}
 }

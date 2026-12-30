@@ -272,10 +272,10 @@ const ownRunReason = "comment by a run on this slice: a run's own notes never st
 func (c *statusClassifier) classify() error {
 	head := c.snap.HeadSHA
 	for _, thread := range c.activity.Threads {
-		if settledResolved(thread, c.activity.Viewer) || len(thread.Comments) == 0 {
+		if settledResolved(thread, c.settings, c.activity.Viewer) || len(thread.Comments) == 0 {
 			continue
 		}
-		answered, err := answeredOpen(thread, c.sl.ReviewAnswered, c.activity.Viewer, func(comment Comment) (bool, error) {
+		answered, err := answeredOpen(thread, c.sl.ReviewAnswered, c.settings, c.activity.Viewer, func(comment Comment) (bool, error) {
 			return Counted(comment, c.settings, c.sl, c.activity, c.canWrite)
 		})
 		if err != nil {

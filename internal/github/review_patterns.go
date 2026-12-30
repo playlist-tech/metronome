@@ -84,7 +84,7 @@ func ignoredReview(review ReviewBody, settings flow.ReviewSettings, sl flow.Slic
 		if !thread.Resolved {
 			return "", nil
 		}
-		if !pollerResolved(thread, activity.Viewer) || reopenCapped(sl, settings, thread, activity.Viewer) {
+		if !reopenEligible(thread, settings, activity.Viewer) || reopenCapped(sl, settings, thread, activity.Viewer) {
 			// A capped thread goes to the owner; its pushback must not start rework through the review body.
 			continue
 		}

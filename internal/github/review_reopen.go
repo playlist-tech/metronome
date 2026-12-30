@@ -64,16 +64,36 @@ func pollerResolved(thread Thread, viewer string) bool {
 	return thread.Resolved && resolverIsViewer(thread, viewer) && hasOwnReply(thread, viewer)
 }
 
-func settledResolved(thread Thread, viewer string) bool {
-	return thread.Resolved && !pollerResolved(thread, viewer)
+// reopenEligible reports whether a resolved thread can be reopened by a trusted reviewer's
+// later pushback under review.resolved_replies. Under ignore, the default, no resolved
+// thread is; under poller, only a thread the poller itself resolved; under any, every
+// resolved thread whoever resolved it. Pushback is counted from the poller's latest reply,
+// so a thread the poller never replied to has nothing to reopen from under either mode.
+func reopenEligible(thread Thread, settings flow.ReviewSettings, viewer string) bool {
+	if !thread.Resolved {
+		return false
+	}
+	switch settings.ResolvedReplies {
+	case flow.ResolvedRepliesPoller:
+		return pollerResolved(thread, viewer)
+	case flow.ResolvedRepliesAny:
+		return viewer != "" && hasOwnReply(thread, viewer)
+	}
+	return false
 }
 
-// reopenCapped reports whether a poller-resolved thread has used up its reopenings.
+// settledResolved reports whether a resolved thread stays answered whatever comes after
+// it. Under ignore that is every resolved thread, exactly as before reopening existed.
+func settledResolved(thread Thread, settings flow.ReviewSettings, viewer string) bool {
+	return thread.Resolved && !reopenEligible(thread, settings, viewer)
+}
+
+// reopenCapped reports whether a reopen-eligible thread has used up its reopenings.
 // A pushback that is itself the last recorded reopening is not capped: its unresolve
 // write may have failed, and the thread must still start rework until the write lands.
 func reopenCapped(sl flow.Slice, settings flow.ReviewSettings, thread Thread, viewer string) bool {
 	state := sl.ThreadReopens[thread.ID]
-	if !pollerResolved(thread, viewer) || settings.ReopenCap <= 0 || state.Count < settings.ReopenCap {
+	if !reopenEligible(thread, settings, viewer) || settings.ReopenCap <= 0 || state.Count < settings.ReopenCap {
 		return false
 	}
 	return !reopenRecorded(thread, state, viewer)
@@ -133,17 +153,22 @@ func reopenPushback(thread Thread, sl flow.Slice, settings flow.ReviewSettings, 
 
 func (p Poller) reopenThreads(ctx context.Context, sl flow.Slice, snap *Snapshot, read *ActivityRead, res *PollResult) {
 	activity := read.Activity
+	settings := res.settings[sl.Workstream]
+	if settings.ResolvedReplies != flow.ResolvedRepliesPoller && settings.ResolvedReplies != flow.ResolvedRepliesAny {
+		// Under ignore, the default, resolved threads stay answered: nothing is read, counted or reopened.
+		return
+	}
 	if p.Reviews == nil || activity == nil || activity.Truncated || activity.Viewer == "" || sl.PR == nil || !sl.MatchesPR(snap.Repo, snap.Number) {
 		return
 	}
-	settings := res.settings[sl.Workstream]
 	canWrite := p.canWrite(ctx, snap.Repo, res)
 	for _, thread := range activity.Threads {
 		if !thread.Resolved {
 			continue
 		}
 		state := sl.ThreadReopens[thread.ID]
-		if !resolverIsViewer(thread, activity.Viewer) {
+		// Under any the resolver does not matter; under poller another resolver settles the thread.
+		if settings.ResolvedReplies == flow.ResolvedRepliesPoller && !resolverIsViewer(thread, activity.Viewer) {
 			if thread.ResolvedBy == "" {
 				// An unreadable resolver fails closed: it neither raises nor clears the ask.
 				if hasOwnReply(thread, activity.Viewer) {
@@ -160,7 +185,7 @@ func (p Poller) reopenThreads(ctx context.Context, sl flow.Slice, snap *Snapshot
 			}
 			continue
 		}
-		if !pollerResolved(thread, activity.Viewer) {
+		if !reopenEligible(thread, settings, activity.Viewer) {
 			continue
 		}
 		comment, err := reopenPushback(thread, sl, settings, activity, canWrite)

@@ -381,10 +381,10 @@ func humanReviewReadiness(settings flow.ReviewSettings, merge flow.MergeSettings
 		return reviewNotReady("review activity is for another head")
 	}
 	for _, thread := range activity.Threads {
-		if settledResolved(thread, activity.Viewer) || len(thread.Comments) == 0 {
+		if settledResolved(thread, settings, activity.Viewer) || len(thread.Comments) == 0 {
 			continue
 		}
-		if open, _ := answeredOpen(thread, answered, activity.Viewer, notOwnReply(activity.Viewer)); open {
+		if open, _ := answeredOpen(thread, answered, settings, activity.Viewer, notOwnReply(activity.Viewer)); open {
 			continue
 		}
 		first := thread.Comments[0].CreatedAt

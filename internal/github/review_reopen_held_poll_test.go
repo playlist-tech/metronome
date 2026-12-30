@@ -41,7 +41,7 @@ func (test *commandPoll) heldPushbackRound(id string) []string {
 }
 
 func TestPollHeldForReadyForReviewCountsPushbackOnPollerResolvedThread(t *testing.T) {
-	for name, review := range map[string]flow.PartialReviewSettings{"default cap": {}, "cap of one": {ReopenCap: new(1)}} {
+	for name, review := range map[string]flow.PartialReviewSettings{"default cap": {ResolvedReplies: new(flow.ResolvedRepliesPoller)}, "cap of one": {ReopenCap: new(1), ResolvedReplies: new(flow.ResolvedRepliesPoller)}} {
 		t.Run(name, func(t *testing.T) {
 			poll := newCommandPollWithReviewDefaults(t, true, review)
 			poll.clock = poll.clock.Add(time.Minute)
@@ -95,7 +95,7 @@ func TestPollHeldForReadyForReviewCountsPushbackOnPollerResolvedThread(t *testin
 }
 
 func TestPollTriagedReviewHoldCountsPushbackOnPollerResolvedThread(t *testing.T) {
-	test := newCommandPollWithReviewDefaults(t, false, flow.PartialReviewSettings{})
+	test := newCommandPollWithReviewDefaults(t, false, flow.PartialReviewSettings{ResolvedReplies: new(flow.ResolvedRepliesPoller)})
 	test.snap.HeadChecks = github.ChecksSuccess
 	test.pollerResolved("example[bot]", github.Author{Login: "sam", Person: true})
 	var seen []string
