@@ -336,7 +336,7 @@ func renameFieldClassification() map[string]string {
 			RuleMatch.RulePair{struct} Run.ClaimAuth{struct} Run.Dispatcher{struct}
 			Run.History{struct} Run.PlanHistory{struct} Run.ReleaseOutcome{struct}
 			Run.RefineHistory{struct} RefineHistory.Asks[]{struct}
-			Slice.Adopted{struct} Slice.BranchUpdate{struct} Slice.ChecksRerun{struct} Slice.ReworkGuard{struct} Slice.BaseRed{struct} Slice.BaseWait{struct} Slice.ChecksIncomplete{struct} Slice.ChecksStreak{struct} Slice.BaseRework{struct}
+			Slice.Adopted{struct} Slice.BranchUpdate{struct} Slice.ChecksRerun{struct} Slice.OptionalRerun{struct} Slice.ReworkGuard{struct} Slice.BaseRed{struct} Slice.BaseWait{struct} Slice.ChecksIncomplete{struct} Slice.ChecksStreak{struct} Slice.BaseRework{struct}
 			Slice.CommandTracking{struct} Slice.CriteriaMetadata{struct} Slice.DroppedPRMerged{struct}
 			Slice.HoldAsks[]{struct} Slice.ItemDependencies[]{struct} Slice.MergeAsk{struct}
 			Slice.MergeHold{struct} Slice.PR{struct} Slice.PendingCriteriaSync[]{struct}
@@ -509,7 +509,7 @@ func renameFieldClassification() map[string]string {
 			DroppedPRObservation.SliceID Flag.AnsweredBy Flag.Answerer Flag.Ask Flag.ID FlagRetry.By
 			Flag.Outcome Flag.Owner Flag.resolution Flag.itemID Handoff.By
 			Handoff.From Handoff.ID Handoff.Items[] Handoff.Previous{key}
-			Handoff.To Handoff.Workstream HeadAttempt.BaseSHA HeadAttempt.Guard HeadAttempt.HeadSHA
+			Handoff.To Handoff.Workstream HeadAttempt.BaseSHA HeadAttempt.Guard HeadAttempt.HeadSHA OptionalRerun.HeadSHA OptionalRerun.Checks[]
 			HeldThread.ID HeldThread.Path HistoryAsk.AnsweredBy HistoryAsk.ID
 			HistoryAsk.Type HistoryCommand.Author HistoryCommand.CommandID HistoryCommand.EntryID
 			HistoryCommand.Kind HistoryHandoff.By HistoryHandoff.ID HistoryPR.HeadSHA
@@ -529,11 +529,11 @@ func renameFieldClassification() map[string]string {
 			ItemDependency.ItemID ItemDependency.Reason ItemDependency.Status ItemDependency.Workstream
 			CriterionRef.ItemID CriterionRef.Kind CriterionRef.Reason CriterionRef.Status
 			MergeHold.HeadSHA MergeHold.Reason MergeHold.WaitsOnSlice MergeSettings.Approvers[]
-			MergeSettings.AutoMergeDelay MergeSettings.ClassicProtection MergeSettings.OnRedBeforeApproval MergeSettings.ReworkBudgetWindow MergeSettings.HoldTimeout MergeSettings.OnBehind MergeSettings.OnConflict
+			MergeSettings.AutoMergeDelay MergeSettings.ClassicProtection MergeSettings.OnRedBeforeApproval MergeSettings.OnOptionalRed MergeSettings.ReworkBudgetWindow MergeSettings.HoldTimeout MergeSettings.OnBehind MergeSettings.OnConflict
 			MergeSettings.OnRedAfterApproval MergeSettings.UpdateBehind PR.ApprovedBy PR.ApprovedKind
 			PR.Approvals[] PR.ReviewDecision PR.ApprovedSHA PR.HeadSHA PR.MergeCommit PR.inReviewSHA
 			PRObservation.State PRRouted.Base PRRouted.Head PRRouted.Teams[]
-			PRUnroutable.Reason PartialMergeSettings.Approvers[] PartialMergeSettings.AutoMergeDelay PartialMergeSettings.ClassicProtection PartialMergeSettings.OnRedBeforeApproval PartialMergeSettings.ReworkBudgetWindow PartialMergeSettings.HoldTimeout PartialBranchCheck.Grace
+			PRUnroutable.Reason PartialMergeSettings.Approvers[] PartialMergeSettings.AutoMergeDelay PartialMergeSettings.ClassicProtection PartialMergeSettings.OnRedBeforeApproval PartialMergeSettings.OnOptionalRed PartialMergeSettings.ReworkBudgetWindow PartialMergeSettings.HoldTimeout PartialBranchCheck.Grace
 			PartialMergeSettings.OnBehind PartialMergeSettings.OnConflict PartialMergeSettings.OnRedAfterApproval PartialMergeSettings.UpdateBehind PartialReleaseSettings.ClaimTiers
 			PartialReviewSettings.ApprovalChecks[] PartialReviewSettings.CICommandPrefixes[] PartialReviewSettings.NoFindingsPatterns[] PartialReviewSettings.FallbackApprovers[] PartialReviewSettings.Logins[] PartialReviewSettings.PromoteDrafts PartialReviewSettings.PromotionFailures PartialReviewSettings.Resolve PartialReviewSettings.ReadyRequires PartialReviewSettings.RequiredAIReviewers[]
 			PartialReviewSettings.AIReviewerAliases{key} PartialReviewSettings.AIReviewerAliases{value}[]

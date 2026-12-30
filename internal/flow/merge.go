@@ -22,6 +22,9 @@ const (
 	ResumeBehindBase                = "behind_base"
 	ResumeBranchUpdateFailed        = "branch_update_failed"
 	ResumeChecksFailedAfterApproval = "checks_failed_after_approval"
+	EvOptionalChecksRerunRequested  = "optional_checks_rerun_requested"
+	OptionalRedRerun                = "rerun"
+	OptionalRedEnforce              = "enforce"
 	defaultMergeHoldTimeout         = 4 * time.Hour
 	rerunReasonSignature            = "failure_signature"
 )
@@ -42,6 +45,8 @@ type MergeSettings struct {
 	ClassicProtection string `json:"classic_protection,omitempty"`
 	// "rework" is stored empty and omitted for the same byte-identical replay.
 	OnRedBeforeApproval string `json:"on_red_before_approval,omitempty"`
+	// "ignore" is stored empty and omitted for the same byte-identical replay.
+	OnOptionalRed string `json:"on_optional_red,omitempty"`
 	// The defaults (2 runs, no budget, 24h window) are stored as zero values and omitted for the same byte-identical replay.
 	ReworkRunCap       int    `json:"rework_run_cap,omitempty"`
 	ReworkBudget       int    `json:"rework_budget,omitempty"`
@@ -82,6 +87,12 @@ func (s MergeSettings) EvaluatesClassicProtection() bool { return s.ClassicProte
 func (s MergeSettings) RerunsBeforeApproval() bool {
 	return s.OnRedBeforeApproval == "rerun_then_rework"
 }
+
+// RerunsOptional reports whether failing optional checks are re-run once per head without gating anything.
+func (s MergeSettings) RerunsOptional() bool { return s.OnOptionalRed == OptionalRedRerun }
+
+// EnforcesOptional reports whether failing and pending optional checks gate the head like required checks.
+func (s MergeSettings) EnforcesOptional() bool { return s.OnOptionalRed == OptionalRedEnforce }
 
 func (s MergeSettings) HoldTimeoutDuration() time.Duration {
 	if s.HoldTimeout == "" {
@@ -137,6 +148,7 @@ type PartialMergeSettings struct {
 	LandBeforeDependents *bool     `json:"land_before_dependents,omitempty"`
 	ClassicProtection    *string   `json:"classic_protection,omitempty"`
 	OnRedBeforeApproval  *string   `json:"on_red_before_approval,omitempty"`
+	OnOptionalRed        *string   `json:"on_optional_red,omitempty"`
 	ReworkRunCap         *int      `json:"rework_run_cap,omitempty"`
 	ReworkBudget         *int      `json:"rework_budget,omitempty"`
 	ReworkBudgetWindow   *string   `json:"rework_budget_window,omitempty"`
@@ -219,6 +231,18 @@ func (p PartialMergeSettings) MergeWith(settings MergeSettings, issues *validati
 			settings.OnRedBeforeApproval = "rerun_then_rework"
 		default:
 			if issues.Add(validation.Path(path, "on_red_before_approval"), fail(CodeInvalid, "invalid on_red_before_approval")) {
+				return settings
+			}
+		}
+	}
+	if p.OnOptionalRed != nil {
+		switch *p.OnOptionalRed {
+		case "", "ignore":
+			settings.OnOptionalRed = ""
+		case OptionalRedRerun, OptionalRedEnforce:
+			settings.OnOptionalRed = *p.OnOptionalRed
+		default:
+			if issues.Add(validation.Path(path, "on_optional_red"), fail(CodeInvalid, "invalid on_optional_red: must be ignore, rerun or enforce")) {
 				return settings
 			}
 		}

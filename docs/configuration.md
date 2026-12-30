@@ -42,7 +42,7 @@ signal drain. See [operations](operations.md) for shutdown budgets and rollout p
       "review": {"changes_requested": true, "fix_command": "/metronome fix", "quiet_period": "10m", "hold_ask_after": "30m", "trust": "auto", "trusted_bots": [], "required_ai_reviewers": [], "fallback_approvers": [], "reply_footer": "Written by an automated agent.", "pr_footer": "Prepared for the example project."},
       "merge": {"on_conflict": "rework", "on_behind": "update", "on_red_after_approval": "rerun_then_rework", "update_behind": "approved",
         "land_older_first": false, "hold_timeout": "4h", "land_before_dependents": false, "classic_protection": "refuse",
-        "on_red_before_approval": "rework", "rework_run_cap": 2, "rework_budget": 0, "rework_budget_window": "24h"},
+        "on_red_before_approval": "rework", "on_optional_red": "ignore", "rework_run_cap": 2, "rework_budget": 0, "rework_budget_window": "24h"},
       "intake": {
         "every": "10m",
         "command": ["metronome", "github", "issues", "--repo", "acme/app", "--project", "acme/3", "--instance", "hosted", "--owner", "pat"]
@@ -856,7 +856,18 @@ for chart checks and image upgrades.
   default branch (the check-provider contract in [SPEC section 7](../SPEC.md)) is rerun once first. When the provider reads the required set but not a failing
   check's failure signature, rerun capability or base result, nothing is rerun, queued or pushed for that head and
   the item owner gets one `decide` ask, cleared once a complete report is read, the checks turn green or the head
-  moves. `update_behind` is `approved` (default, wait for approval before updating) or `always`
+  moves. `on_optional_red` is `ignore` (default, stored empty: a failing optional check is named in a poll note and
+  triggers no rerun, no rework, no hold and no event), `rerun` (ask the check provider to rerun the failing optional
+  checks once per head, recorded in their own per-head record separate from the required rerun's and the rework loop
+  guard's, so the head's one required rerun is never spent or delayed and no Actions run is rerun twice at a head;
+  optional checks still never gate review, merge or rework, and the poll note and review status comment name the
+  rerun's outcome) or `enforce` (failing optional checks gate like required checks on every required-check path:
+  rerun-then-rework before and after approval, `checks_failed` and `checks_failed_after_approval` rework, the review
+  and merge holds, the rework loop guard and `rework_run_cap`, with an optional check the provider cannot rerun going
+  straight to rework; a pending optional check holds review entry, the merge gate and the settle rule for rework and
+  branch-update pushes until it is terminal, like a pending required check). It takes effect only at a head whose
+  required set was read and is nonempty; with no required check or an unreadable required set it changes nothing.
+  `update_behind` is `approved` (default, wait for approval before updating) or `always`
   (can update before approval). With `on_behind: update` and `update_behind: approved`, a mergeable BEHIND PR
   can be ready for human review but not for merge. Omitted fields leave existing settings unmanaged. A permission
   403 queues rework at most once per observed base head, and a timeout respects that cap.

@@ -671,7 +671,7 @@ func (reader teamReviewReader) reviewReady(ctx context.Context, candidate flow.T
 	}
 	observed := pr
 	observed.Repo = sl.PR.Repo
-	observed.ApprovalChecks, observed.CheckRunApps = ws.Review.ApprovalChecks, ws.Review.AIReviewerCheckRuns
+	observed.ApprovalChecks, observed.CheckRunApps, observed.OptionalRed = ws.Review.ApprovalChecks, ws.Review.AIReviewerCheckRuns, ws.Merge.OnOptionalRed
 	if checks, ok := reader.app.prs.(github.RequiredCheckReader); ok {
 		_ = checks.RequiredChecks(ctx, &observed)
 	}

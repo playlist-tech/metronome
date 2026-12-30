@@ -63,12 +63,15 @@ type Snapshot struct {
 	AnyRequired        bool
 	NonRequiredFailing []string
 	NonRequiredPending []string
-	RerunScope         RerunScope
-	RerunBaseline      time.Time
-	ApprovalChecks     []string
-	ApprovalWaiting    []string
-	CheckRunApps       bool
-	HeadCheckRuns      []CheckRunEvidence
+	// OptionalRed is the workstream's merge.on_optional_red, set before the checks are read.
+	OptionalRed     string
+	OptionalFailing OptionalChecks
+	RerunScope      RerunScope
+	RerunBaseline   time.Time
+	ApprovalChecks  []string
+	ApprovalWaiting []string
+	CheckRunApps    bool
+	HeadCheckRuns   []CheckRunEvidence
 	// CheckReports is the check provider's per-check report at the head; CheckRulesErr is set when the repository's
 	// check rules could not be read for its failing required checks.
 	CheckReports  []flow.CheckReport

@@ -1813,6 +1813,10 @@ func (s *State) apply(e Event) error {
 		if err := s.applyChecksIncomplete(e); err != nil {
 			return err
 		}
+	case EvOptionalChecksRerunRequested:
+		if err := s.applyOptionalRerun(e); err != nil {
+			return err
+		}
 	case EvReworkStopped:
 		if err := s.applyReworkStopped(e); err != nil {
 			return err

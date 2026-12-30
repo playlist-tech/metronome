@@ -568,6 +568,15 @@ condition later clears. Take a backup and upgrade standby readers before upgradi
 across that event boundary, stop the upgraded service and restore a pre-upgrade backup before starting the
 older binary, losing subsequent writes.
 
+`optional_checks_rerun_requested` is also forward-only: an older binary fails replay with an "unknown event type"
+error once it is recorded, and an older standby reader cannot take over a log containing it. It is written only when a
+workstream sets `merge.on_optional_red` to `rerun` and a head whose required set is nonempty has failing optional
+checks to rerun, so a log written before it, or by workstreams on the default `ignore` or on `enforce`, replays
+unchanged. A workstream merge-settings event carrying `on_optional_red` replays on an older binary without it, with no
+error or warning, so that binary treats the workstream as `ignore`. Take a backup and upgrade standby readers before
+setting `merge.on_optional_red`. To roll back across that event boundary, stop the upgraded service and restore a
+pre-upgrade backup before starting the older binary, losing subsequent writes.
+
 Dropping a slice records `slice_dropped` and, when no non-dropped slices remain, `item_dropped`.
 An active slice lease is closed first in the same transaction. These events are forward-only: an
 older standby reader that does not recognize either event cannot take over a log containing it.

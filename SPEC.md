@@ -2042,7 +2042,8 @@ completion events `item_done`/`release_done` with their `dropped_slices` audit l
   outcome may have been lost before the tracker recorded it.
   The poller reads GitHub's required-check flags for the current head. When at least one check is required,
   only required checks set the head's check state; failing optional checks are named in a poll note but
-  don't trigger rework or reruns or block review or merge. When none are required, or when the read is
+  don't trigger rework or reruns or block review or merge unless `merge.on_optional_red` (section 7) says
+  `rerun` or `enforce`. When none are required, or when the read is
   unavailable, every check counts. An unavailable read adds a poll note and a notice to the supervised
   poll's health summary or error without itself failing the round. Merge confirmation uses the same fallback.
   Reruns target only Actions runs with failing required checks when the required set is known and nonempty;
@@ -3794,6 +3795,35 @@ provider reports them rerunnable, through the provider's re-run action; a suite 
 Actions provider reports every commit status and other app's check run so) sends the head to rework, or the rework loop guard to its
 ask, with the provider's reason recorded. This decides the earlier open question of whether non-Actions suites should be
 re-requested; the open item recorded in the frozen DECISIONS.md is superseded by this decision.
+
+**Failing optional checks (checks provider reports, tracker decides).** When the provider reads the head's required
+set and it is nonempty, only required checks gate the head by default, and a failing optional check is named in a poll
+note and changes nothing else. A workstream's `merge.on_optional_red` decides otherwise; it takes effect only at a head
+whose required set was read and is nonempty, so with no required check (every check already counts) or an unreadable
+required set it changes nothing: no re-run, no rework, no hold and no event.
+
+- `ignore` (default, stored empty, so logs written before the setting replay unchanged): failing optional checks
+  trigger no re-run, no rework and no hold, and record no event, exactly as before the setting existed.
+- `rerun`: at each open, non-draft head the tracker asks the provider to re-run the failing optional checks once,
+  through the same re-run action, recording the attempt first in the slice's own per-head optional re-run record
+  (`optional_checks_rerun_requested`, naming the checks and their Actions runs). That record is separate from the
+  per-head re-run record of the before- and after-approval re-runs and from the rework loop guard's, so an optional
+  re-run neither spends nor delays the head's one required-check re-run. While a required check is failing and the
+  head has no required re-run yet, the optional re-run waits for the required path's decision; a run that also
+  holds a failing required check is left to the required re-run, and an optional check whose run started after the
+  head's required re-run was requested counts as re-run by it, so no Actions run is requested twice at a head. A
+  run that still has a check running is not requested until it finishes, and an optional check the provider cannot
+  re-run is named in the poll note and not re-run. Optional checks still never set the head's check state, hold
+  review, block merge or queue rework, whatever the re-run shows: the required-check paths read required checks
+  only. The re-run's outcome (waiting, green after the re-run, or failed again after the re-run) is named in the
+  poll note and in the review status comment.
+- `enforce`: failing optional checks join the gating set of every required-check path: the re-run-then-rework rule
+  of `merge.on_red_before_approval` and `merge.on_red_after_approval`, `checks_failed` and
+  `checks_failed_after_approval` rework, the review and merge holds, the rework loop guard and
+  `merge.rework_run_cap`. A pending optional check gates exactly like a pending required check: it holds review
+  entry, the merge gate and the settle rule for rework and branch-update pushes until it is terminal. An optional
+  check the provider reports it cannot re-run goes straight to rework as a required one does, with the provider's
+  reason recorded in the event's `detail`.
 
 **Base-red checks (checks provider reports, tracker decides).** For each failing required check at an open PR's head, the provider
 also reports that same check's latest result on the PR's base branch: the base branch's current head commit and, per failing check,
