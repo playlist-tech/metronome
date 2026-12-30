@@ -3,6 +3,7 @@ package github_test
 import (
 	"errors"
 	"fmt"
+	"net/http"
 	"slices"
 	"strings"
 	"testing"
@@ -440,5 +441,58 @@ func TestOptionalRerunTrackerWriteLossDoesNotAskTheProviderAgain(t *testing.T) {
 				t.Fatal(got, fixture.merges)
 			}
 		})
+	}
+}
+
+// trackerRaceOnRetry loses the tracker's response to the first POST to path and runs race before forwarding each later
+// one, so a retried record meets a tracker that changed since the poller read it.
+type trackerRaceOnRetry struct {
+	http.RoundTripper
+	path     string
+	race     func()
+	requests int
+}
+
+func (transport *trackerRaceOnRetry) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.Method != http.MethodPost || req.URL.Path != transport.path {
+		return transport.RoundTripper.RoundTrip(req)
+	}
+	transport.requests++
+	if transport.requests == 1 {
+		return nil, errors.New("tracker response unavailable")
+	}
+	transport.race()
+	return transport.RoundTripper.RoundTrip(req)
+}
+
+func TestOptionalRerunTrackerConflictDropsTheAcceptedRerun(t *testing.T) {
+	fixture := newChecksPollFixture(t)
+	setOptionalRed(t, fixture, "rerun")
+	fixture.poller.ReviewCache = &github.ReviewCache{}
+	// Between the poller reading merge.on_optional_red and posting the retried record, the setting stops being
+	// rerun, so the tracker refuses the record with a conflict.
+	transport := &trackerRaceOnRetry{RoundTripper: fixture.poller.Client.HTTP.Transport, path: "/v1/github/optional-checks-rerun",
+		race: func() { setOptionalRed(t, fixture, "ignore") }}
+	fixture.poller.Client.HTTP.Transport = transport
+	fixture.setChecks(greenBuild(), lint("FAILURE", lintFailureAt, 2))
+	const pending = "optional checks re-run accepted on aaa but not recorded"
+	if res, err := fixture.poller.Once(t.Context()); err != nil || fixture.merges.reruns != 1 || !strings.Contains(strings.Join(res.Notes, "\n"), pending) {
+		t.Fatal(res, err, fixture.merges)
+	}
+	fixture.now = fixture.now.Add(time.Minute)
+	res, err := fixture.poller.Once(t.Context())
+	if err != nil || len(res.Errors) != 0 || transport.requests != 2 || strings.Contains(strings.Join(res.Notes, "\n"), pending) {
+		t.Fatalf("a refused record must be dropped without the not-recorded note: %v %v %d", res, err, transport.requests)
+	}
+	// Re-enabled, the head no longer carries the dropped record: the poller asks the provider afresh rather than
+	// posting the refused record again.
+	setOptionalRed(t, fixture, "rerun")
+	fixture.now = fixture.now.Add(time.Minute)
+	transport.race = func() {}
+	if got, _ := pollRecorded(t, fixture); !slices.Equal(got, []string{"optional-checks-rerun"}) || transport.requests != 3 || fixture.merges.reruns != 2 {
+		t.Fatal(got, transport.requests, fixture.merges)
+	}
+	if current := slice(t, fixture.engine); !current.OptionalRerun.AtHead("aaa") {
+		t.Fatal(current.OptionalRerun)
 	}
 }

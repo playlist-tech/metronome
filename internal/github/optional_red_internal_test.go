@@ -136,11 +136,16 @@ func TestOptionalRerunSkipsARunTheReworkGuardReran(t *testing.T) {
 	if snap.HeadChecks != ChecksSuccess {
 		t.Fatal(snap)
 	}
+	// The tracker's clock runs an hour ahead of GitHub's: compared with the tracker's request time, the run the
+	// required re-run restarted at 09:04 would look untouched and be re-run a second time.
+	trackerAt := guardAt.Add(time.Hour)
 	for name, attempt := range map[string]func(*flow.Slice){
 		"rework guard": func(sl *flow.Slice) {
-			sl.ReworkGuard = &flow.HeadAttempt{HeadSHA: "aaa", At: guardAt, Guard: flow.ReworkGuardRerun}
+			sl.ReworkGuard = &flow.HeadAttempt{HeadSHA: "aaa", At: trackerAt, FailedAt: guardAt, Guard: flow.ReworkGuardRerun}
 		},
-		"required re-run": func(sl *flow.Slice) { sl.ChecksRerun = &flow.HeadAttempt{HeadSHA: "aaa", At: guardAt} },
+		"required re-run": func(sl *flow.Slice) {
+			sl.ChecksRerun = &flow.HeadAttempt{HeadSHA: "aaa", At: trackerAt, FailedAt: guardAt}
+		},
 	} {
 		sl := optionalRerunSlice()
 		attempt(&sl)
@@ -150,8 +155,8 @@ func TestOptionalRerunSkipsARunTheReworkGuardReran(t *testing.T) {
 		}
 	}
 	for name, attempt := range map[string]*flow.HeadAttempt{
-		"guard ask":  {HeadSHA: "aaa", At: guardAt, Guard: flow.ReworkGuardAsk, Resolved: true},
-		"other head": {HeadSHA: "bbb", At: guardAt, Guard: flow.ReworkGuardRerun},
+		"guard ask":  {HeadSHA: "aaa", At: guardAt, FailedAt: guardAt, Guard: flow.ReworkGuardAsk, Resolved: true},
+		"other head": {HeadSHA: "bbb", At: guardAt, FailedAt: guardAt, Guard: flow.ReworkGuardRerun},
 	} {
 		sl := optionalRerunSlice()
 		sl.ReworkGuard = attempt
@@ -161,9 +166,38 @@ func TestOptionalRerunSkipsARunTheReworkGuardReran(t *testing.T) {
 	}
 }
 
+func TestOptionalRerunUntouchedRunIsRerunWhenTheTrackerClockIsBehind(t *testing.T) {
+	baseline := time.Date(2026, 12, 1, 9, 3, 0, 0, time.UTC)
+	// The shared run's required check last started at 09:02, before the 09:03 check-start baseline GitHub reported
+	// when the required re-run was requested, so that re-run did not restart it. The tracker's clock runs an hour
+	// behind: compared with the tracker's request time the run would look re-run and lose its one optional re-run.
+	untouched := strings.Replace(requiredSuccess, "09:00:00Z", "09:02:00Z", 1)
+	sharedLint := strings.Replace(optionalFailure, `"databaseId":2`, `"databaseId":47120291675`, 1)
+	snap := optionalSnapshot(t, flow.OptionalRedRerun, untouched, sharedLint)
+	if got := snap.OptionalFailing.RequiredStarts[47120291675]; !got.Equal(baseline.Add(-time.Minute)) {
+		t.Fatal(snap.OptionalFailing)
+	}
+	for name, attempt := range map[string]func(*flow.Slice){
+		"rework guard": func(sl *flow.Slice) {
+			sl.ReworkGuard = &flow.HeadAttempt{HeadSHA: "aaa", At: baseline.Add(-time.Hour), FailedAt: baseline, Guard: flow.ReworkGuardRerun}
+		},
+		"required re-run": func(sl *flow.Slice) {
+			sl.ChecksRerun = &flow.HeadAttempt{HeadSHA: "aaa", At: baseline.Add(-time.Hour), FailedAt: baseline}
+		},
+	} {
+		sl := optionalRerunSlice()
+		attempt(&sl)
+		plan, ok := planOptionalRerun(sl, snap)
+		if !ok || plan.wait != "" || len(plan.covered) != 0 || !slices.Equal(plan.runs, []int64{47120291675}) {
+			t.Fatalf("%s: a run the required re-run did not restart must get its own re-run: %+v", name, plan)
+		}
+	}
+}
+
 func TestOptionalRerunLateStartingRunOutsideTheRequiredScopeIsRerunOnce(t *testing.T) {
 	sl := optionalRerunSlice()
-	sl.ChecksRerun = &flow.HeadAttempt{HeadSHA: "aaa", At: time.Date(2026, 12, 1, 9, 3, 0, 0, time.UTC)}
+	baseline := time.Date(2026, 12, 1, 9, 3, 0, 0, time.UTC)
+	sl.ChecksRerun = &flow.HeadAttempt{HeadSHA: "aaa", At: baseline, FailedAt: baseline}
 	late := strings.Replace(optionalFailure, "09:01:00Z", "09:05:00Z", 1)
 	snap := optionalSnapshot(t, flow.OptionalRedRerun, requiredSuccess, late)
 	plan, ok := planOptionalRerun(sl, snap)

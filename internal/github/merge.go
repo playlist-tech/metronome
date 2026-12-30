@@ -601,15 +601,23 @@ func (p Poller) postMergeAction(ctx context.Context, action Action, out *flow.Re
 }
 
 func (p Poller) postMergeActionTo(ctx context.Context, path string, action Action, body any, out *flow.Result, res *PollResult) bool {
+	ok, _ := p.postMergeActionConflict(ctx, path, action, body, out, res)
+	return ok
+}
+
+// postMergeActionConflict is postMergeActionTo that also reports whether the tracker refused the action with a
+// conflict, which it does not count as an error.
+func (p Poller) postMergeActionConflict(ctx context.Context, path string, action Action, body any, out *flow.Result, res *PollResult) (bool, bool) {
 	if err := p.trackerPost(ctx, path, action.RequestID, body, out, res); err != nil {
 		var refusal *flow.Error
 		var status *api.StatusError
-		if !(errors.As(err, &refusal) && refusal.Code == flow.CodeConflict) && !(errors.As(err, &status) && status.Code == http.StatusConflict) {
-			res.Errors = append(res.Errors, action.Request.SliceID+" "+action.Event+": "+err.Error())
+		if (errors.As(err, &refusal) && refusal.Code == flow.CodeConflict) || (errors.As(err, &status) && status.Code == http.StatusConflict) {
+			return false, true
 		}
-		return false
+		res.Errors = append(res.Errors, action.Request.SliceID+" "+action.Event+": "+err.Error())
+		return false, false
 	}
-	return !out.Duplicate && len(out.Events) > 0
+	return !out.Duplicate && len(out.Events) > 0, false
 }
 
 func updateAttemptSuffix(base string, attempt int) string {

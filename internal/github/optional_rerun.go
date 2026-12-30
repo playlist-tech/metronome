@@ -21,23 +21,25 @@ type optionalRerunPlan struct {
 	wait    string
 }
 
-// requiredRerunsAt are the times of this head's required re-runs: the before- or after-approval re-run and the rework
-// loop guard's re-run.
-func requiredRerunsAt(sl flow.Slice, head string) []time.Time {
+// requiredRerunBaselines are the GitHub check-start baselines of this head's required re-runs (the before- or
+// after-approval re-run and the rework loop guard's re-run): the latest check start GitHub reported when each was
+// requested. A required check GitHub reports starting after one was re-run by it. Comparing GitHub times with GitHub
+// times, as the required re-run itself does, keeps the decision independent of the tracker's clock.
+func requiredRerunBaselines(sl flow.Slice, head string) []time.Time {
 	var at []time.Time
 	if attempt := sl.ChecksRerun; attempt != nil && attempt.HeadSHA == head {
-		at = append(at, attempt.At)
+		at = append(at, attempt.FailedAt)
 	}
 	if attempt := sl.ReworkGuard; attempt != nil && attempt.HeadSHA == head && attempt.Guard == flow.ReworkGuardRerun {
-		at = append(at, attempt.At)
+		at = append(at, attempt.FailedAt)
 	}
 	return at
 }
 
 // planOptionalRerun decides the one re-run of a head's failing optional checks under merge.on_optional_red: rerun.
 // A run that also holds a failing required check is left to the required path, and a run whose required check
-// started after one of this head's required re-runs was requested was re-run by it, so no run is requested twice at
-// a head.
+// GitHub reports starting after the check-start baseline one of this head's required re-runs recorded was re-run by
+// it, so no run is requested twice at a head.
 func planOptionalRerun(sl flow.Slice, snap *Snapshot) (optionalRerunPlan, bool) {
 	var plan optionalRerunPlan
 	if snap == nil || snap.State != PROpen || snap.Draft || !snap.ChecksRead || !snap.AnyRequired || len(snap.OptionalFailing.Checks) == 0 {
@@ -49,7 +51,7 @@ func planOptionalRerun(sl flow.Slice, snap *Snapshot) (optionalRerunPlan, bool) 
 	if sl.Status != flow.SlicePROpen && sl.Status != flow.SliceInReview && sl.Status != flow.SliceApproved {
 		return plan, false
 	}
-	reruns := requiredRerunsAt(sl, snap.HeadSHA)
+	reruns := requiredRerunBaselines(sl, snap.HeadSHA)
 	if snap.HeadChecks == ChecksFailure && len(reruns) == 0 {
 		plan.wait = "waiting for the required checks' re-run or rework decision"
 		return plan, true
@@ -147,7 +149,8 @@ func (p Poller) optionalRerun(ctx context.Context, sl flow.Slice, snap *Snapshot
 }
 
 // recordAcceptedOptionalRerun records a re-run the provider accepted at the slice's current head that an earlier poll
-// did not record, and reports whether one was pending, so the provider is not asked again at that head.
+// did not record, and reports whether one was pending, so the provider is not asked again at that head. A record the
+// tracker refuses with a conflict is dropped rather than posted again on every poll.
 func (p Poller) recordAcceptedOptionalRerun(ctx context.Context, sl flow.Slice, snap *Snapshot, res *PollResult) bool {
 	if p.ReviewCache == nil {
 		return false
@@ -163,10 +166,16 @@ func (p Poller) recordAcceptedOptionalRerun(ctx context.Context, sl flow.Slice, 
 		return false
 	}
 	var out flow.Result
-	if p.postMergeAction(ctx, action, &out, res) || out.Duplicate {
+	recorded, conflict := p.postMergeActionConflict(ctx, "/v1/github/"+action.Event, action, action.Request, &out, res)
+	if recorded || out.Duplicate {
 		if !out.Duplicate {
 			res.Recorded = append(res.Recorded, action)
 		}
+		p.ReviewCache.optionalReruns.CompareAndDelete(sl.ID, value)
+		return true
+	}
+	if conflict {
+		// The tracker refused the record, so posting it again at this head would be refused again.
 		p.ReviewCache.optionalReruns.CompareAndDelete(sl.ID, value)
 		return true
 	}
