@@ -88,7 +88,7 @@ func TestPollResolvedRepliesAnyReopensWhoeverResolved(t *testing.T) {
 			test := newCommandPollWithReviewDefaults(t, true, quietReplies(flow.ResolvedRepliesAny))
 			test.pollerResolved(resolver, github.Author{Login: "sam", Person: true})
 			result := test.rawPoll()
-			if !recordedEvent(result, "review-thread-reopened") || len(result.Errors) != 0 || test.reviews.unresolutions != 1 {
+			if !resultRecorded(result, "review-thread-reopened") || len(result.Errors) != 0 || test.reviews.unresolutions != 1 {
 				t.Fatalf("result %+v, unresolutions %d", result, test.reviews.unresolutions)
 			}
 			if got := slice(t, test.engine).ThreadReopens["T1"]; got.Count != 1 || got.CommentID != "C3" {
@@ -98,7 +98,7 @@ func TestPollResolvedRepliesAnyReopensWhoeverResolved(t *testing.T) {
 	}
 	test := newCommandPollWithReviewDefaults(t, true, quietReplies(flow.ResolvedRepliesAny))
 	test.pollerResolved("lee", github.Author{Login: "stranger-bot", Bot: true})
-	if result := test.rawPoll(); recordedEvent(result, "review-thread-reopened") || test.reviews.unresolutions != 0 || len(slice(t, test.engine).ThreadReopens) != 0 {
+	if result := test.rawPoll(); resultRecorded(result, "review-thread-reopened") || test.reviews.unresolutions != 0 || len(slice(t, test.engine).ThreadReopens) != 0 {
 		t.Fatalf("an untrusted later comment reopened the thread: %+v", result)
 	}
 }

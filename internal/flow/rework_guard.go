@@ -3,6 +3,7 @@ package flow
 import (
 	"context"
 	"fmt"
+	"slices"
 	"time"
 )
 
@@ -100,6 +101,8 @@ type ReworkGuardRequest struct {
 	Kind     string
 	Detail   string
 	FailedAt time.Time
+	// Runs are the Actions runs a "rerun" decision asked GitHub to re-run.
+	Runs []int64
 }
 
 func (e *Engine) ReworkGuard(ctx context.Context, actor, requestID string, req ReworkGuardRequest) (Result, error) {
@@ -152,7 +155,7 @@ func (e *Engine) ReworkGuard(ctx context.Context, actor, requestID string, req R
 		default:
 			return fail(CodeInvalid, "unknown rework guard kind %q", req.Kind)
 		}
-		d.emit(EvReworkGuarded, mergeRequest{SliceID: sl.ID, HeadSHA: req.HeadSHA, FailedAt: req.FailedAt, Reason: req.Kind, Detail: req.Detail})
+		d.emit(EvReworkGuarded, mergeRequest{SliceID: sl.ID, HeadSHA: req.HeadSHA, FailedAt: req.FailedAt, Reason: req.Kind, Detail: req.Detail, Runs: slices.Clone(req.Runs)})
 		return nil
 	})
 }
@@ -167,7 +170,7 @@ func shortSHA(sha string) string {
 func (s *State) applyReworkGuarded(sl *Slice, e Event, p mergeRequest) {
 	switch p.Reason {
 	case ReworkGuardRerun:
-		sl.ReworkGuard = &HeadAttempt{HeadSHA: p.HeadSHA, At: e.At, FailedAt: p.FailedAt, Guard: ReworkGuardRerun}
+		sl.ReworkGuard = &HeadAttempt{HeadSHA: p.HeadSHA, At: e.At, FailedAt: p.FailedAt, Guard: ReworkGuardRerun, Runs: slices.Clone(p.Runs)}
 	case ReworkGuardAsk:
 		at := e.At
 		sl.ReworkGuard = &HeadAttempt{HeadSHA: p.HeadSHA, At: at, FailedAt: p.FailedAt, Guard: ReworkGuardAsk, Resolved: true, Detail: p.Detail}

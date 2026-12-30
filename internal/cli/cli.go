@@ -166,6 +166,7 @@ Workstreams:
   workstream set NAME --land-before-dependents on|off  raise a slice's merge ask before siblings that wait on it
   workstream set NAME --classic-protection refuse|evaluate  evaluate classic branch protection before merging
   workstream set NAME --on-red-before-approval rework|rerun_then_rework  re-run failed required checks once per head before approval
+  workstream set NAME --on-optional-red ignore|rerun|enforce  re-run failing optional checks once per head, or gate on them like required checks
   workstream set NAME --rework-run-cap N  stop rework after N runs leave the same required checks failing (default 2)
   workstream set NAME --rework-budget N --rework-budget-window DURATION  cap rework runs per slice in a rolling window (default off, 24h)
   merge-hold release SLICE_ID  release the merge hold for the current PR head
@@ -3080,7 +3081,7 @@ func (a *app) workstream(ctx context.Context, args []string) error {
 	var merge flow.PartialMergeSettings
 	var autoTiers, mergeApprovers, aiReviewerAliases *string
 	mergeFlags := map[string]*string{}
-	mergeValues := map[string]**string{"on-conflict": &merge.OnConflict, "on-behind": &merge.OnBehind, "on-red-after-approval": &merge.OnRedAfterApproval, "update-behind": &merge.UpdateBehind, "hold-timeout": &merge.HoldTimeout, "auto-merge-delay": &merge.AutoMergeDelay, "classic-protection": &merge.ClassicProtection, "on-red-before-approval": &merge.OnRedBeforeApproval, "rework-budget-window": &merge.ReworkBudgetWindow}
+	mergeValues := map[string]**string{"on-conflict": &merge.OnConflict, "on-behind": &merge.OnBehind, "on-red-after-approval": &merge.OnRedAfterApproval, "update-behind": &merge.UpdateBehind, "hold-timeout": &merge.HoldTimeout, "auto-merge-delay": &merge.AutoMergeDelay, "classic-protection": &merge.ClassicProtection, "on-red-before-approval": &merge.OnRedBeforeApproval, "on-optional-red": &merge.OnOptionalRed, "rework-budget-window": &merge.ReworkBudgetWindow}
 	mergeCounts := map[string]**int{"rework-run-cap": &merge.ReworkRunCap, "rework-budget": &merge.ReworkBudget}
 	mergeCountFlags := map[string]*string{}
 	var landOlderFirst, landBeforeDependents *string
@@ -3407,6 +3408,9 @@ func (a *app) workstream(ctx context.Context, args []string) error {
 			}
 			if value := *mergeFlags[f.Name]; f.Name == "on-red-before-approval" && value != "rework" && value != "rerun_then_rework" {
 				settingErr = usagef("on-red-before-approval must be rework or rerun_then_rework")
+			}
+			if value := *mergeFlags[f.Name]; f.Name == "on-optional-red" && value != "ignore" && value != "rerun" && value != "enforce" {
+				settingErr = usagef("on-optional-red must be ignore, rerun or enforce")
 			}
 		} else if dest, ok := mergeCounts[f.Name]; ok {
 			count, err := strconv.Atoi(strings.TrimSpace(*mergeCountFlags[f.Name]))

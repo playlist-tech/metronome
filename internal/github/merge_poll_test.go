@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -1545,7 +1546,7 @@ func TestPollPermissionReworkCapSurvivesBaseCyclesAndRestart(t *testing.T) {
 					err := poller.Client.Post(t.Context(), "/v1/github/pr-rework", fmt.Sprintf("stale-%t", permission), stale, nil)
 					var status *api.StatusError
 					attempt := slice(t, eng).BranchUpdate
-					if !errors.As(err, &status) || status.Code != http.StatusConflict || attempt == nil || *attempt != currentAttempt {
+					if !errors.As(err, &status) || status.Code != http.StatusConflict || attempt == nil || !reflect.DeepEqual(*attempt, currentAttempt) {
 						t.Fatal(err, attempt)
 					}
 				}
@@ -1779,7 +1780,7 @@ func TestPollEmptyBaseBranchUpdateResolution(t *testing.T) {
 			fixture.clock = fixture.clock.Add(github.AttemptGrace)
 			suppressed := pollMerge(t, fixture.poller)
 			wantRecorded(t, suppressed)
-			if after := slice(t, fixture.eng); after.Status != flow.SliceApproved || after.BranchUpdate == nil || *after.BranchUpdate != *queued.BranchUpdate ||
+			if after := slice(t, fixture.eng); after.Status != flow.SliceApproved || after.BranchUpdate == nil || !reflect.DeepEqual(*after.BranchUpdate, *queued.BranchUpdate) ||
 				!strings.Contains(strings.Join(suppressed.Notes, "\n"), "already failed") || fixture.tracker.posts != 1 || len(fixture.updates) != 1 {
 				t.Fatal(after, suppressed, fixture.tracker.posts, fixture.updates)
 			}

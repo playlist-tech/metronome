@@ -1265,6 +1265,43 @@ func TestWorkstreamClassicProtectionFlag(t *testing.T) {
 	check("", "built_in")
 }
 
+func TestWorkstreamOnOptionalRedFlag(t *testing.T) {
+	e := clienv.NewEnv(t)
+	check := func(value, source string) {
+		t.Helper()
+		var views []flow.WorkstreamView
+		if err := json.Unmarshal([]byte(e.OK("pat", "workstream", "list", "--json")), &views); err != nil || len(views) != 1 {
+			t.Fatal(views, err)
+		}
+		if views[0].Merge.OnOptionalRed != value || views[0].Sources["merge.on_optional_red"] != source {
+			t.Fatal(views[0])
+		}
+	}
+	check("", "built_in")
+	for _, mode := range []string{"rerun", "enforce"} {
+		e.OK("operator", "workstream", "set", "default", "--on-optional-red", mode)
+		check(mode, "workstream")
+		if output := e.OK("pat", "workstream", "show", "default", "--json"); !strings.Contains(output, `"on_optional_red": "`+mode+`"`) && !strings.Contains(output, `"on_optional_red":"`+mode+`"`) {
+			t.Fatal(output)
+		}
+	}
+	e.OK("operator", "workstream", "set", "default", "--on-optional-red", "ignore")
+	check("", "workstream")
+	e.OK("operator", "workstream", "set", "default", "--inherit", "merge.on_optional_red")
+	check("", "built_in")
+	for _, args := range [][]string{{"--on-optional-red", "other"}, {"--on-optional-red", ""}, {"--inherit", "merge.on_optional_red", "--on-optional-red", "rerun"}} {
+		if output, code := e.Run("operator", append([]string{"workstream", "set", "default"}, args...)...); code == 0 {
+			t.Fatal(output)
+		} else if args[1] == "other" && !strings.Contains(output, "on-optional-red must be ignore, rerun or enforce") {
+			t.Fatal(output)
+		}
+	}
+	if output, _ := e.Run("operator", "help"); !strings.Contains(output, "--on-optional-red ignore|rerun|enforce") {
+		t.Fatal(output)
+	}
+	check("", "built_in")
+}
+
 func TestWorkstreamOnRedBeforeApprovalFlag(t *testing.T) {
 	e := clienv.NewEnv(t)
 	check := func(value, source string) {

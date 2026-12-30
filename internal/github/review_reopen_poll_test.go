@@ -38,7 +38,7 @@ func (test *commandPoll) rawPoll() github.PollResult {
 	return result
 }
 
-func recordedEvent(result github.PollResult, event string) bool {
+func resultRecorded(result github.PollResult, event string) bool {
 	return slices.ContainsFunc(result.Recorded, func(a github.Action) bool { return a.Event == event })
 }
 
@@ -46,7 +46,7 @@ func TestPollReopensPollerResolvedThreadOnTrustedPushback(t *testing.T) {
 	test := newCommandPollWithReviewDefaults(t, true, quietReplies(flow.ResolvedRepliesPoller))
 	test.pollerResolved("example[bot]", github.Author{Login: "sam", Person: true})
 	result := test.rawPoll()
-	if !recordedEvent(result, "review-thread-reopened") || len(result.Errors) != 0 || test.reviews.unresolutions != 1 {
+	if !resultRecorded(result, "review-thread-reopened") || len(result.Errors) != 0 || test.reviews.unresolutions != 1 {
 		t.Fatalf("result %+v, unresolutions %d", result, test.reviews.unresolutions)
 	}
 	if got := slice(t, test.engine).ThreadReopens["T1"]; got.Count != 1 || got.CommentID != "C3" {
@@ -78,7 +78,7 @@ func TestPollReopensThreadResolvedByTheAppByResolverIdentity(t *testing.T) {
 			test.pollerResolved(tc.resolver, github.Author{Login: "sam", Person: true})
 			test.reviews.activity.Threads[0].ResolverType = tc.kind
 			result := test.rawPoll()
-			if !recordedEvent(result, "review-thread-reopened") || len(result.Errors) != 0 || test.reviews.unresolutions != 1 {
+			if !resultRecorded(result, "review-thread-reopened") || len(result.Errors) != 0 || test.reviews.unresolutions != 1 {
 				t.Fatalf("result %+v, unresolutions %d", result, test.reviews.unresolutions)
 			}
 			if got := slice(t, test.engine).ThreadReopens["T1"]; got.Count != 1 || got.CommentID != "C3" {
@@ -92,7 +92,7 @@ func TestPollReopensThreadResolvedByTheAppByResolverIdentity(t *testing.T) {
 			test.pollerResolved("example", github.Author{Login: "sam", Person: true})
 			test.reviews.activity.Threads[0].ResolverType = kind
 			result := test.rawPoll()
-			if recordedEvent(result, "review-thread-reopened") || test.reviews.unresolutions != 0 || len(slice(t, test.engine).ThreadReopens) != 0 {
+			if resultRecorded(result, "review-thread-reopened") || test.reviews.unresolutions != 0 || len(slice(t, test.engine).ThreadReopens) != 0 {
 				t.Fatalf("a person's resolution was taken for the poller's: %+v", result)
 			}
 		})
@@ -100,7 +100,7 @@ func TestPollReopensThreadResolvedByTheAppByResolverIdentity(t *testing.T) {
 	test := newCommandPollWithReviewDefaults(t, true, quietReplies(flow.ResolvedRepliesPoller))
 	test.pollerResolved("example", github.Author{Login: "stranger-bot", Bot: true})
 	test.reviews.activity.Threads[0].ResolverType = "Bot"
-	if result := test.rawPoll(); recordedEvent(result, "review-thread-reopened") || test.reviews.unresolutions != 0 {
+	if result := test.rawPoll(); resultRecorded(result, "review-thread-reopened") || test.reviews.unresolutions != 0 {
 		t.Fatalf("an untrusted later comment reopened the thread: %+v", result)
 	}
 }
@@ -120,10 +120,10 @@ func TestPollLeavesOtherResolutionsAnswered(t *testing.T) {
 			test := newCommandPollWithReviewDefaults(t, true, quietReplies(flow.ResolvedRepliesPoller))
 			test.pollerResolved(tc.resolver, tc.later)
 			result := test.rawPoll()
-			if recordedEvent(result, "review-thread-reopened") || test.reviews.unresolutions != 0 || len(slice(t, test.engine).ThreadReopens) != 0 {
+			if resultRecorded(result, "review-thread-reopened") || test.reviews.unresolutions != 0 || len(slice(t, test.engine).ThreadReopens) != 0 {
 				t.Fatalf("thread was reopened: %+v", result)
 			}
-			if sl := slice(t, test.engine); sl.Rework || recordedEvent(result, "review-rework") {
+			if sl := slice(t, test.engine); sl.Rework || resultRecorded(result, "review-rework") {
 				t.Fatalf("rework started: %+v", result)
 			}
 			if noted := strings.Contains(strings.Join(result.Notes, "\n"), "resolver of review thread T1 could not be read"); noted != tc.note {
@@ -141,7 +141,7 @@ func TestPollFailedUnresolveIsReportedAndRetried(t *testing.T) {
 	if len(result.Errors) == 0 || !strings.Contains(strings.Join(result.Errors, "\n"), "reopening review thread T1") {
 		t.Fatalf("failed write not reported: %+v", result)
 	}
-	if !recordedEvent(result, "review-thread-reopened") || slice(t, test.engine).ThreadReopens["T1"].Count != 1 {
+	if !resultRecorded(result, "review-thread-reopened") || slice(t, test.engine).ThreadReopens["T1"].Count != 1 {
 		t.Fatalf("the decision waited on the write: %+v", result)
 	}
 	test.reviews.unresolveErr = nil

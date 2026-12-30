@@ -149,6 +149,19 @@ func TestChecksIncompleteHoldsQueuedChecksRework(t *testing.T) {
 	wantCode(t, err, flow.CodeNoWork)
 }
 
+func TestChecksRerunRecordsTheRunsItRerunAndReplaysThem(t *testing.T) {
+	h, id, head := inReview(t)
+	failedAt := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+	h.ok(h.eng.ChecksRerunForRuns(ctx(), "github", "", id, head, failedAt, []string{"go-flake"}, []int64{47120291675}))
+	if attempt := h.slice(id).ChecksRerun; attempt == nil || !slices.Equal(attempt.Runs, []int64{47120291675}) {
+		t.Fatalf("the re-run must record the runs it re-ran: %+v", attempt)
+	}
+	h.eng = h.reload()
+	if attempt := h.slice(id).ChecksRerun; attempt == nil || !slices.Equal(attempt.Runs, []int64{47120291675}) {
+		t.Fatalf("the recorded runs must survive a replay: %+v", attempt)
+	}
+}
+
 func TestSignatureMatchedFailureRerunsOncePerHeadWithReworkSetting(t *testing.T) {
 	h, id, head := inReview(t)
 	failedAt := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)

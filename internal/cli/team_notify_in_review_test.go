@@ -360,7 +360,7 @@ func TestTeamNotifyInReviewRequiredChecks(t *testing.T) {
 				candidate := flow.TeamCandidate{Current: true, InReviewSHA: pr.HeadSHA, InReviewAt: f.now, FirstSeenAt: f.now}
 				reader := newTeamReviewReader(t.Context(), f.app)
 				// Exercise both nil-evidence entry points and then snapshot sharing.
-				observed := reader.requiredChecks(t.Context(), pr.Snapshot, nil)
+				observed := reader.requiredChecks(t.Context(), pr.Snapshot, flow.TeamCandidate{})
 				want := outcome == "required green optional red"
 				if (observed.HeadChecks == github.ChecksSuccess) != want {
 					t.Fatal(observed)
@@ -377,7 +377,7 @@ func TestTeamNotifyInReviewRequiredChecks(t *testing.T) {
 					t.Fatalf("cache reads=%d", checks.calls-before)
 				}
 				reader = reader.forSnapshot()
-				reader.requiredChecks(t.Context(), pr.Snapshot, nil)
+				reader.requiredChecks(t.Context(), pr.Snapshot, flow.TeamCandidate{})
 				if outcome != "no reader" && checks.calls != before+2 {
 					t.Fatal("snapshot cache did not refresh")
 				}
@@ -1023,6 +1023,41 @@ func TestTeamNotifyApprovalChecksReviewReadyReachesAtNonGateGreen(t *testing.T) 
 			f.stage(f.loop(), "acme/app#1", "review_ready")
 			if !pr.ChecksGreenAt.IsZero() || pr.HeadChecks != github.ChecksPending {
 				t.Fatal("notifier mutated the full rollup")
+			}
+		})
+	}
+}
+
+// A source whose only red check is optional: it gates the head only when the read is told merge.on_optional_red is enforce.
+type optionalRedChecks struct {
+	github.Source
+	*teamPRReads
+	modes []string
+}
+
+func (s *optionalRedChecks) RequiredChecks(_ context.Context, pr *github.Snapshot) error {
+	s.modes = append(s.modes, pr.OptionalRed)
+	pr.HeadChecks = github.ChecksSuccess
+	if pr.OptionalRed == flow.OptionalRedEnforce {
+		pr.HeadChecks = github.ChecksFailure
+	}
+	return nil
+}
+
+func TestTeamNotifyInReviewRequiredChecksUseTheOptionalRedMode(t *testing.T) {
+	for _, mode := range []string{"", flow.OptionalRedRerun, flow.OptionalRedEnforce} {
+		t.Run("mode="+mode, func(t *testing.T) {
+			f := newTeamNotifyFixture(t, 5)
+			pr := f.add("acme/app", 1, false, github.ChecksSuccess)
+			f.admitInReview(pr)
+			pr.HeadChecks = github.ChecksFailure
+			checks := &optionalRedChecks{teamPRReads: f.source}
+			f.app.prs = checks
+			candidate := flow.TeamCandidate{Current: true, InReviewSHA: pr.HeadSHA, InReviewAt: f.now, FirstSeenAt: f.now, OptionalRed: mode}
+			reader := newTeamReviewReader(t.Context(), f.app)
+			got := reader.selectStage(t.Context(), candidate, pr.Snapshot, []string{"in_review"}, false, time.Time{})
+			if want := mode != flow.OptionalRedEnforce; (got == "in_review") != want || !slices.Equal(checks.modes, []string{mode}) {
+				t.Fatalf("stage=%q modes=%q", got, checks.modes)
 			}
 		})
 	}

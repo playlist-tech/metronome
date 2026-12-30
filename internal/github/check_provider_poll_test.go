@@ -118,7 +118,7 @@ func TestPollSignatureMatchedFailureRerunsOncePerHead(t *testing.T) {
 	fixture.checks("FAILURE", buildFailureAt)
 	wantRecorded(t, pollMerge(t, fixture.poller), "pr-opened", "checks-rerun")
 	current := slice(t, fixture.engine)
-	if fixture.merges.reruns != 1 || current.ChecksRerun == nil || !current.ChecksRerun.Signatures || current.Rework {
+	if fixture.merges.reruns != 1 || current.ChecksRerun == nil || !current.ChecksRerun.Signatures || current.Rework || len(current.ChecksRerun.Runs) == 0 {
 		t.Fatalf("a failure matching the repository's signature rule must be re-run once with the default setting: %+v %d", current.ChecksRerun, fixture.merges.reruns)
 	}
 	wantRecorded(t, pollMerge(t, fixture.poller))

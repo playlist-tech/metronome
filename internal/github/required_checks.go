@@ -123,6 +123,60 @@ func (snap *Snapshot) requiredOnlyUnstable() bool {
 		(len(snap.NonRequiredFailing) > 0 || len(snap.NonRequiredPending) > 0)
 }
 
+// OptionalChecks are the failing optional checks at a head whose required set was read and nonempty, with the
+// GitHub Actions run holding each (0 for none), the runs that still have a check running, and the latest start of a
+// required check in each GitHub Actions run that holds one.
+type OptionalChecks struct {
+	Checks         []OptionalCheck
+	BusyRuns       []int64
+	FailedAt       time.Time
+	RequiredStarts map[int64]time.Time
+}
+
+type OptionalCheck struct {
+	Report flow.CheckReport
+	Run    int64
+}
+
+func optionalFailing(latest map[[4]string]checkObs, anyRequired bool) OptionalChecks {
+	var optional OptionalChecks
+	if !anyRequired {
+		return optional
+	}
+	runs := map[int64]bool{}
+	for _, check := range latest {
+		if check.required || check.result() != ChecksFailure || check.label() == "" {
+			continue
+		}
+		entry := OptionalCheck{Report: check.report(false)}
+		if check.typename == "CheckRun" {
+			entry.Run = check.runID
+		}
+		runs[entry.Run] = entry.Run != 0
+		optional.Checks = append(optional.Checks, entry)
+		if check.started.After(optional.FailedAt) {
+			optional.FailedAt = check.started
+		}
+	}
+	slices.SortFunc(optional.Checks, func(left, right OptionalCheck) int { return strings.Compare(left.Report.Name, right.Report.Name) })
+	for _, check := range latest {
+		if check.result() == ChecksPending && check.runID != 0 && runs[check.runID] {
+			optional.BusyRuns = append(optional.BusyRuns, check.runID)
+		}
+		if check.required && check.typename == "CheckRun" && check.runID != 0 && runs[check.runID] {
+			if optional.RequiredStarts == nil {
+				optional.RequiredStarts = map[int64]time.Time{}
+			}
+			if check.started.After(optional.RequiredStarts[check.runID]) {
+				optional.RequiredStarts[check.runID] = check.started
+			}
+		}
+	}
+	slices.Sort(optional.BusyRuns)
+	optional.BusyRuns = slices.Compact(optional.BusyRuns)
+	return optional
+}
+
 func (g GH) RequiredChecks(ctx context.Context, snap *Snapshot) error {
 	obs, err := g.readRequiredChecks(ctx, "", snap, checksQuery(false, snap.CheckRunApps))
 	if err != nil {
@@ -217,13 +271,19 @@ func (snap *Snapshot) applyRequiredChecks(obs []checkObs) {
 			pending = append(pending, check.label())
 		}
 	}
+	enforce := anyRequired && snap.OptionalRed == flow.OptionalRedEnforce
+	gates := func(check checkObs) bool {
+		result := check.result()
+		return check.required || (enforce && (result == ChecksFailure || result == ChecksPending))
+	}
 	var scope RerunScope
+	snap.OptionalFailing = optionalFailing(latest, anyRequired)
 	if anyRequired {
 		scope.Scoped = true
-		state, failedAt, scope.Runs = foldChecks(latest, func(check checkObs) bool { return check.required })
+		state, failedAt, scope.Runs = foldChecks(latest, gates)
 		slices.Sort(failing)
 		slices.Sort(pending)
-		maps.DeleteFunc(latest, func(_ [4]string, check checkObs) bool { return !check.required })
+		maps.DeleteFunc(latest, func(_ [4]string, check checkObs) bool { return !gates(check) })
 	} else {
 		failing, pending = nil, nil
 	}
@@ -247,7 +307,7 @@ func (snap *Snapshot) applyRequiredChecks(obs []checkObs) {
 	snap.FailureSignature, snap.failingKeys = failureSignature(latest)
 	reports := make([]flow.CheckReport, 0, len(latest))
 	for _, check := range latest {
-		reports = append(reports, check.report(check.required || !anyRequired))
+		reports = append(reports, check.report(gates(check) || !anyRequired))
 	}
 	slices.SortFunc(reports, func(left, right flow.CheckReport) int { return strings.Compare(left.Name, right.Name) })
 	snap.SetCheckReports(reports)

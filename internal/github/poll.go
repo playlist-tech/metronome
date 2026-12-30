@@ -47,6 +47,7 @@ type ReviewCache struct {
 	snapshots        sync.Map
 	reactions        reactionLedger
 	statusFailures   sync.Map
+	optionalReruns   sync.Map
 }
 
 type mergeReconsideration struct {
@@ -497,6 +498,7 @@ func (p Poller) follow(ctx context.Context, sl flow.Slice, waiters map[string][]
 	}
 	if reader, ok := p.Source.(RequiredCheckReader); ok && snap != nil && snap.State == PROpen {
 		snap.ApprovalChecks, snap.CheckRunApps = review.ApprovalChecks, review.AIReviewerCheckRuns
+		snap.OptionalRed = res.mergeSettings[sl.Workstream].OnOptionalRed
 		if err := reader.RequiredChecks(ctx, snap); err != nil {
 			ref := FormatPRRef(snap.Repo, snap.Number)
 			if !slices.Contains(res.RequiredChecksUnavailable, ref) {
@@ -505,8 +507,10 @@ func (p Poller) follow(ctx context.Context, sl flow.Slice, waiters map[string][]
 			}
 		} else {
 			if len(snap.NonRequiredFailing) > 0 {
-				res.Notes = append(res.Notes, fmt.Sprintf("%s: non-required checks failing on %s (no rework, no re-run): %s",
-					sl.ID, short(snap.HeadSHA), mergeDetail(strings.Join(snap.NonRequiredFailing, ", "))))
+				res.Notes = append(res.Notes, optionalFailingNote(sl, snap, res.mergeSettings[sl.Workstream]))
+			}
+			if note := optionalRerunNote(sl, snap, res.mergeSettings[sl.Workstream]); note != "" {
+				res.Notes = append(res.Notes, note)
 			}
 			p.readBaseChecks(ctx, sl, snap, res)
 		}
@@ -738,6 +742,13 @@ func (p Poller) follow(ctx context.Context, sl flow.Slice, waiters map[string][]
 			return
 		}
 		p.mergeEffects(ctx, current, snap, settings, res, &read)
+	}
+	if ok && open && settings.RerunsOptional() {
+		if current, err := p.cachedSlice(ctx, res, sl.ID); err != nil {
+			res.Errors = append(res.Errors, err.Error())
+		} else {
+			p.optionalRerun(ctx, current, snap, res)
+		}
 	}
 	if ok && open && !snap.Draft {
 		if current, err := p.cachedSlice(ctx, res, sl.ID); err != nil {

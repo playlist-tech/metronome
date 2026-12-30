@@ -528,6 +528,9 @@ func (p Poller) syncReviewStatus(ctx context.Context, sliceID string, snap *Snap
 	if err != nil {
 		return
 	}
+	if line, ok := optionalRerunStatus(sl, snap, res.mergeSettings[sl.Workstream]); ok {
+		status.lines = append(status.lines, line)
+	}
 	var existing []Comment
 	for _, comment := range read.Activity.Conversation {
 		if isViewer(comment.Author, read.Activity.Viewer) && hasStatusMarker(comment.Body) {
