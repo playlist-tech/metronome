@@ -46,6 +46,11 @@ func resolverIsViewer(thread Thread, viewer string) bool {
 	if thread.ResolvedBy == "" || viewer == "" {
 		return false
 	}
+	// GitHub's GraphQL schema types PullRequestReviewThread.resolvedBy as User (nullable), the
+	// same type as viewer, so an app poller's own resolution is expected back User-typed with
+	// the viewer's login ("slug[bot]"); that matches below by exact login or by the [bot]
+	// suffix, without needing a Bot __typename. A Bot-typed resolver needs no [bot] suffix:
+	// its bare slug matches the viewer with the suffix stripped. A null resolver fails closed.
 	// Bot-ness comes from the resolver's own identity, never the viewer's: the resolver is a
 	// bot when GitHub reports its __typename as Bot or, only when no type was reported, when
 	// its login ends in [bot]. A bot resolver matches the viewer with the [bot] suffix

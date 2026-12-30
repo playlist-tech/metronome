@@ -2,6 +2,7 @@ package github
 
 import (
 	"context"
+	"encoding/json"
 	"slices"
 	"strings"
 	"testing"
@@ -174,5 +175,49 @@ func TestResolverIsViewerKeysOnTheResolversIdentity(t *testing.T) {
 	slug.Comments[1].Author = Author{Login: "example[bot]", Bot: true}
 	if pollerResolved(slug, "example[bot]") || !settledResolved(slug, "example[bot]") {
 		t.Fatal("a User-typed resolver named like the app's slug read as the poller")
+	}
+}
+
+// GitHub's GraphQL schema types PullRequestReviewThread.resolvedBy as User, the same type
+// as viewer, so an app's own resolution reads back in the viewer's User-shaped form. This
+// drives the parsed wire shape end to end: the app's resolution, whether reported User-typed
+// with the viewer's login or Bot-typed with the bare app slug, counts as the poller's and a
+// reviewer's later pushback starts rework; a User-typed resolver named like the app's slug
+// stays a person whose resolution settles the thread.
+func TestParsedAppResolutionReopensOnPushback(t *testing.T) {
+	reply, err := json.Marshal("Addressed.\n" + replyMarker + " r1 C1 -->")
+	if err != nil {
+		t.Fatal(err)
+	}
+	node := func(id, resolver string) string {
+		return `{"id":"` + id + `","isResolved":true,"resolvedBy":` + resolver + `,"comments":{"nodes":[` +
+			`{"id":"C1","body":"Please add a test","createdAt":"2025-01-01T00:00:00Z","author":{"login":"reviewer","__typename":"User"}},` +
+			`{"id":"C2","body":` + string(reply) + `,"createdAt":"2025-01-01T00:01:00Z","author":{"login":"example","__typename":"Bot"}},` +
+			`{"id":"C3","body":"still wrong","createdAt":"2025-01-01T00:02:00Z","author":{"login":"reviewer","__typename":"User"}}]}}`
+	}
+	data := []byte(`{"data":{"viewer":{"login":"example[bot]"},"repository":{"visibility":"PUBLIC","pullRequest":{"reviewDecision":"","headRefOid":"abc","reviewThreads":{"nodes":[` +
+		node("viewer", `{"login":"example[bot]","__typename":"User"}`) + `,` +
+		node("slug", `{"login":"example","__typename":"Bot"}`) + `,` +
+		node("person", `{"login":"example","__typename":"User"}`) + `,` +
+		node("unread", `null`) +
+		`]},"comments":{"nodes":[]},"reviews":{"nodes":[]}}}}}`)
+	activity, err := ParseActivity(data)
+	if err != nil || len(activity.Threads) != 4 {
+		t.Fatalf("%v %+v", err, activity)
+	}
+	counted := func(comment Comment) (bool, error) { return comment.ID == "C3", nil }
+	for index, want := range []struct {
+		poller   bool
+		answered bool
+	}{{true, false}, {true, false}, {false, true}, {false, true}} {
+		thread := activity.Threads[index]
+		if got := pollerResolved(thread, activity.Viewer); got != want.poller {
+			t.Errorf("%s: pollerResolved = %v, want %v (resolver %q typed %q)", thread.ID, got, want.poller, thread.ResolvedBy, thread.ResolverType)
+		}
+		answered, err := answeredOpen(thread, nil, activity.Viewer, counted)
+		answered = answered || settledResolved(thread, activity.Viewer)
+		if err != nil || answered != want.answered {
+			t.Errorf("%s: answered = %v err %v, want %v", thread.ID, answered, err, want.answered)
+		}
 	}
 }
