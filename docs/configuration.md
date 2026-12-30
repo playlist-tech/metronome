@@ -2940,8 +2940,6 @@ dispatcher update, their lease expiry raises a durable verification ask before a
 that work; see [pending drains and recovery](runners.md#dispatch). Rollback
 to an older binary requires the pre-upgrade backup. See [scope and recovery enforcement](github-app.md#scoped-dispatch-tokens).
 
-### `review.reopen_cap`
-
 ### `review.resolved_replies`
 
 `review.resolved_replies` decides whether a trusted reviewer's reply on a review thread that is already
