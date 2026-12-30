@@ -529,6 +529,9 @@ func commandsToRecord(sl flow.Slice, settings flow.ReviewSettings, activity *Act
 		if !includeResolved && settledResolved(thread, activity.Viewer) {
 			continue
 		}
+		if reopenCapped(sl, settings, thread, activity.Viewer) {
+			continue
+		}
 		for _, comment := range thread.Comments {
 			if err := add(comment, "thread", thread.ID, thread.Path, thread.Line); err != nil {
 				return nil, err

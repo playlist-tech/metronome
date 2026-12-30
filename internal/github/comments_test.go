@@ -815,3 +815,38 @@ func TestCommandsToRecordScansPollerResolvedThreads(t *testing.T) {
 		t.Fatalf("including resolved threads gave %+v %v", commands, err)
 	}
 }
+
+func TestCommandsToRecordSkipsReopenCappedThreads(t *testing.T) {
+	_, sl, snap := commandGapFixture()
+	sl.PR.Repo, sl.PR.Number = snap.Repo, snap.Number
+	floor := sl.PR.FirstSeenAt.Add(time.Minute)
+	sl.CommandTracking = &flow.CommandTracking{Repo: snap.Repo, Number: snap.Number, Since: floor}
+	thread := func(id string) Thread {
+		return Thread{ID: id, Path: "app.go", Line: 3, Resolved: true, ResolvedBy: "example[bot]", ResolverType: "Bot", Comments: []Comment{
+			gapFixtureComment(id+"-open", "Please add a test", floor.Add(time.Second)),
+			{ID: id + "-reply", Author: Author{Login: "example[bot]", Bot: true}, Body: "Added.\n" + replyMarker + " r1 " + id + "-open -->", CreatedAt: floor.Add(2 * time.Second)},
+			gapFixtureComment(id+"-command", "/metronome fix\nStill missing", floor.Add(3*time.Second)),
+		}}
+	}
+	settings := flow.DefaultReviewSettings()
+	settings.QuietSeconds = 0
+	sl.ThreadReopens = map[string]flow.ThreadReopen{"capped": {Count: settings.ReopenCap}}
+	canWrite := func(string) (bool, error) { return true, nil }
+	for _, includeResolved := range []bool{false, true} {
+		activity := &Activity{Visibility: "PRIVATE", Viewer: "example[bot]", Threads: []Thread{thread("capped"), thread("open")}}
+		commands, err := commandsToRecord(sl, settings, activity, includeResolved, canWrite)
+		if err != nil || len(commands) != 1 || commands[0].CommandID != "open-command" {
+			t.Fatalf("includeResolved %v: a command in a reopen-capped thread was recorded, or an uncapped one was not: %+v %v", includeResolved, commands, err)
+		}
+	}
+	activity := &Activity{Visibility: "PRIVATE", Viewer: "example[bot]", Threads: []Thread{thread("capped")}}
+	commands, err := commandsToRecord(sl, settings, activity, false, canWrite)
+	if err != nil || len(commands) != 0 {
+		t.Fatalf("capped thread recorded %+v %v", commands, err)
+	}
+	sl.ReviewCommands = commands
+	action, _, _, err := ReviewTrigger(sl, settings, activity, snap, floor.Add(time.Hour), nil)
+	if err != nil || action != nil {
+		t.Fatalf("a command in a reopen-capped thread started rework: %+v %v", action, err)
+	}
+}
