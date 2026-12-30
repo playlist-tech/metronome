@@ -2459,8 +2459,9 @@ stays answered, and an untrusted later comment never reopens it. `review.reopen_
 default 2, inherited like the other review settings) bounds how many times one slice reopens one thread. Past
 the cap no rework or review entry starts for that thread and the item owner gets exactly one decide ask naming
 the thread and the reopen count; the ask clears on an answer or when someone other than the poller resolves
-the thread. The same reopening, counting and cap ask run for an approved slice, so pushback on a thread the
-poller resolved is never left unseen there. A trusted bot's no-findings review body does not start rework
+the thread. The same reopening, counting and cap ask run for an approved slice and for a PR-open slice whose
+ready for review is held or that waits on triage, before anything there acts on the pushback, so pushback on a
+thread the poller resolved is never left unseen or uncounted. A trusted bot's no-findings review body does not start rework
 through a thread past the cap. GitHub reports the resolver's actor type with its login, and only the
 resolver's own identity decides whether it is a bot, never the viewer's: a resolver reported as a bot (or, with
 no reported type, one whose login ends in `[bot]`) counts as the poller when it matches the app, so a person

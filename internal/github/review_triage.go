@@ -213,9 +213,17 @@ func (p Poller) feedback(ctx context.Context, sl flow.Slice, snap *Snapshot, rea
 	return f
 }
 
+func unheldTriage(sl flow.Slice, settings flow.ReviewSettings) bool {
+	return sl.Status == flow.SlicePROpen && sl.ReviewHold == nil && len(settings.RequiredAIReviewers) > 0 && settings.QuietSeconds != 0
+}
+
+func triageEligible(sl flow.Slice, settings flow.ReviewSettings) bool {
+	return sl.Status == flow.SliceApproved || (sl.Status == flow.SlicePROpen && sl.ReviewHold != nil && sl.ReviewHold.Kind == flow.ReviewHoldThreads && sl.ReviewHold.ThreadsCurrent) || unheldTriage(sl, settings)
+}
+
 func (p Poller) triage(ctx context.Context, sl flow.Slice, snap *Snapshot, settings flow.ReviewSettings, read *ActivityRead, res *PollResult) {
-	unheld := sl.Status == flow.SlicePROpen && sl.ReviewHold == nil && len(settings.RequiredAIReviewers) > 0 && settings.QuietSeconds != 0
-	eligible := sl.Status == flow.SliceApproved || (sl.Status == flow.SlicePROpen && sl.ReviewHold != nil && sl.ReviewHold.Kind == flow.ReviewHoldThreads && sl.ReviewHold.ThreadsCurrent) || unheld
+	unheld := unheldTriage(sl, settings)
+	eligible := triageEligible(sl, settings)
 	if sl.PR == nil || !sl.PR.ChecksRecorded || !sl.PR.ChecksGreen || (snap != nil && snap.HeadChecks == ChecksFailure) {
 		if sl.Status == flow.SlicePROpen {
 			p.commandRework(ctx, sl, snap, read, res)

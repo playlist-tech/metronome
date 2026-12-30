@@ -653,13 +653,17 @@ func (p Poller) follow(ctx context.Context, sl flow.Slice, waiters map[string][]
 			capture(readFull)
 			p.readActivity(ctx, snap, &read, readFull)
 		}
-		if approved && !reopened && !snap.Draft && p.Reviews != nil && read.Activity != nil && read.Err == nil {
-			// An approved slice does not track review commands, so the capture above never
-			// reaches reopenThreads. Pushback on a thread the poller resolved still counts toward
-			// the reopen cap and, past it, raises the owner's decide ask.
-			p.reopenThreads(ctx, sl, snap, &read, res)
-			if !refresh() {
-				return
+		if !reopened && !snap.Draft && p.Reviews != nil && (approved || (sameHead && (held != nil || triageEligible(sl, review)))) {
+			// Approved, ready-for-review-held and triaged slices can start rework from pushback on
+			// a thread the poller resolved without reaching the tracked-command reopen above, so
+			// that pushback is counted toward the reopen cap here before anything acts on it.
+			p.readActivity(ctx, snap, &read, readFull)
+			if read.Activity != nil && read.Err == nil {
+				p.reopenThreads(ctx, sl, snap, &read, res)
+				reopened = true
+				if !refresh() {
+					return
+				}
 			}
 		}
 		if usesReviews {
