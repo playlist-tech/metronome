@@ -86,6 +86,50 @@ func TestThreadReopenCapRaisesOneAskAndClears(t *testing.T) {
 	}
 }
 
+func TestThreadReopenCapAskClearsOnAnswer(t *testing.T) {
+	h := newHarness(t, nil)
+	h.backlog(1)
+	h.approvedItem("I1", 2)
+	id := h.claim("runner").SliceID
+	h.toReview(id)
+	sl := h.slice(id)
+	reopen := func(comment string, capped bool) {
+		t.Helper()
+		if _, err := h.eng.ReviewThreadReopened(ctx(), "github", "", flow.ReviewThreadReopenedRequest{SliceID: id, Repo: sl.PR.Repo, Number: sl.PR.Number, ThreadID: "T1", CommentID: comment, Capped: capped}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reopen("C1", false)
+	reopen("C2", false)
+	reopen("C3", true)
+	first := h.slice(id).ThreadReopens["T1"].AskFlagID
+	if first == "" {
+		t.Fatal("no cap ask recorded")
+	}
+	var owner string
+	h.eng.View(func(s *flow.State) { owner = s.Flags[first].Owner })
+	if _, err := h.eng.ResolveFlag(ctx(), owner, "", first, "leave it as is"); err != nil {
+		t.Fatal(err)
+	}
+	if got := h.slice(id).ThreadReopens["T1"]; got.Count != 2 || got.AskFlagID != "" {
+		t.Fatalf("answered ask not forgotten: %+v", got)
+	}
+	reopen("C4", true)
+	second := h.slice(id).ThreadReopens["T1"].AskFlagID
+	if second == "" || second == first {
+		t.Fatalf("later pushback raised no new ask: first %q second %q", first, second)
+	}
+	h.eng.View(func(s *flow.State) {
+		if f := s.Flags[second]; f == nil || f.Closed || f.Ask != flow.AskDecide {
+			t.Fatalf("flag %+v", f)
+		}
+	})
+	h.eng = h.reload()
+	if got := h.slice(id).ThreadReopens["T1"]; got.Count != 2 || got.AskFlagID != second {
+		t.Fatalf("replayed state %+v", got)
+	}
+}
+
 func TestSliceViewCopiesThreadReopens(t *testing.T) {
 	h := newHarness(t, nil)
 	h.backlog(1)

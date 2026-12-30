@@ -372,7 +372,10 @@ func (c *statusClassifier) classify() error {
 			continue
 		}
 		covered := c.cover.coversApprovedBody(review, c.settings, head)
-		ignored := ignoredReview(review, c.settings, c.activity)
+		ignored, err := ignoredReview(review, c.settings, c.sl, c.activity, c.canWrite)
+		if err != nil {
+			return err
+		}
 		if verdict, found := c.verdicts[review.ID]; found {
 			if verdict.startsRework() {
 				ignored = ""

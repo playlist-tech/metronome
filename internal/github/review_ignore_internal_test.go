@@ -71,36 +71,73 @@ func TestReviewStatusExplainsIgnoredComments(t *testing.T) {
 }
 
 func TestIgnoredReviewKeepsChangeRequestsAndOpenThreads(t *testing.T) {
-	settings := flow.ReviewSettings{NoFindingsPatterns: []string{"Nothing to flag"}, Command: "/metronome fix"}
+	settings := flow.ReviewSettings{NoFindingsPatterns: []string{"Nothing to flag"}, Command: "/metronome fix", TrustedBots: []string{"ci"}}
 	bot := Author{Login: "ci[bot]", Bot: true}
 	review := ReviewBody{Comment: Comment{ID: "R1", Author: bot, Body: "Nothing to flag. No issues found."}, State: ReviewCommented}
+	canWrite := func(string) (bool, error) { return true, nil }
+	ignored := func(review ReviewBody, activity *Activity) string {
+		t.Helper()
+		reason, err := ignoredReview(review, settings, flow.Slice{ID: "S1"}, activity, canWrite)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return reason
+	}
 	activity := &Activity{}
-	if ignoredReview(review, settings, activity) != noFindingsReason {
+	if ignored(review, activity) != noFindingsReason {
 		t.Fatal("a no-findings review from a bot was not ignored")
 	}
 	changes := review
 	changes.State = ReviewChangesRequested
-	if ignoredReview(changes, settings, activity) != "" {
+	if ignored(changes, activity) != "" {
 		t.Fatal("a change request read as an all-clear")
 	}
 	activity.Threads = []Thread{{ID: "T1", Comments: []Comment{{ID: "T1-c", Author: Author{Login: "ci", Bot: true}, Body: "Rename this"}}}}
-	if ignoredReview(review, settings, activity) != "" {
+	if ignored(review, activity) != "" {
 		t.Fatal("a no-findings review with an open thread was ignored")
 	}
 	activity.Threads[0].Resolved = true
-	if ignoredReview(review, settings, activity) != noFindingsReason {
+	if ignored(review, activity) != noFindingsReason {
 		t.Fatal("a resolved thread kept the review counted")
+	}
+	at := time.Date(2026, 1, 2, 9, 0, 0, 0, time.UTC)
+	polled := &Activity{Viewer: "example[bot]", Threads: []Thread{{ID: "T2", Resolved: true, ResolvedBy: "example[bot]", Comments: []Comment{
+		{ID: "T2-c1", Author: Author{Login: "ci[bot]", Bot: true}, Body: "Rename this", CreatedAt: at},
+		{ID: "T2-c2", Author: Author{Login: "example[bot]", Bot: true}, Body: "Renamed.\n" + replyMarker + " r1 T2-c1 -->", CreatedAt: at.Add(time.Minute)},
+	}}}}
+	if !pollerResolved(polled.Threads[0], polled.Viewer) {
+		t.Fatal("fixture is not a poller-resolved thread")
+	}
+	if ignored(review, polled) != noFindingsReason {
+		t.Fatal("a poller-resolved thread with no later comment kept the review counted")
+	}
+	earlier := Comment{ID: "T2-c0", Author: Author{Login: "ci[bot]", Bot: true}, Body: "Also this", CreatedAt: at.Add(-time.Minute)}
+	polled.Threads[0].Comments = append(polled.Threads[0].Comments, earlier)
+	if ignored(review, polled) != noFindingsReason {
+		t.Fatal("a comment before the poller's reply reopened the thread")
+	}
+	pushback := Comment{ID: "T2-c3", Author: Author{Login: "ci[bot]", Bot: true}, Body: "Still wrong", CreatedAt: at.Add(2 * time.Minute)}
+	polled.Threads[0].Comments = append(polled.Threads[0].Comments, pushback)
+	if ignored(review, polled) != "" {
+		t.Fatal("a poller-resolved thread with later trusted pushback was treated as answered")
 	}
 	person := review
 	person.Author = Author{Login: "pat", Person: true}
-	if ignoredReview(person, settings, &Activity{}) != "" || ignoredConversation(person.Comment, settings) != "" {
+	if ignored(person, &Activity{}) != "" || ignoredConversation(person.Comment, settings) != "" {
 		t.Fatal("a person's no-findings text was ignored")
 	}
-	if ignoredReview(review, flow.ReviewSettings{}, &Activity{}) != "" || ignoredConversation(review.Comment, flow.ReviewSettings{}) != "" {
+	if mustReason(ignoredReview(review, flow.ReviewSettings{}, flow.Slice{}, &Activity{}, canWrite)) != "" || ignoredConversation(review.Comment, flow.ReviewSettings{}) != "" {
 		t.Fatal("empty lists ignored a comment")
 	}
 	fix := Comment{ID: "C1", Author: Author{Login: "pat", Person: true}, Body: "/metronome fix"}
 	if ignoredConversation(fix, flow.ReviewSettings{Command: "/metronome fix", CICommandPrefixes: []string{"/metronome"}}) != "" {
 		t.Fatal("a fix command was ignored as a CI command")
 	}
+}
+
+func mustReason(reason string, err error) string {
+	if err != nil {
+		panic(err)
+	}
+	return reason
 }

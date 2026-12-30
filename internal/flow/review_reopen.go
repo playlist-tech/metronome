@@ -112,6 +112,17 @@ func (e *Engine) ReviewReopenAskCleared(ctx context.Context, actor, requestID st
 	})
 }
 
+// clearReopenAsk forgets a reopen-cap ask once its flag is settled, so a later
+// pushback on the same capped thread can raise a fresh ask.
+func (sl *Slice) clearReopenAsk(flagID string) {
+	for threadID, state := range sl.ThreadReopens {
+		if state.AskFlagID == flagID {
+			state.AskFlagID = ""
+			sl.ThreadReopens[threadID] = state
+		}
+	}
+}
+
 func (s *State) applyThreadReopened(e Event) error {
 	var req ReviewThreadReopenedRequest
 	if err := json.Unmarshal(e.Data, &req); err != nil {

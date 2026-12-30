@@ -1310,6 +1310,7 @@ func (s *State) apply(e Event) error {
 		if f.Subject.Kind == SubjectSlice {
 			if sl := s.Slices[f.Subject.ID]; sl != nil {
 				sl.reworkStopAnswered(f, p.Resolution == flagAnswered, e.At)
+				sl.clearReopenAsk(f.ID)
 			}
 		}
 		if p.Resolution == flagAnswered && f.Subject.Kind == SubjectSlice {

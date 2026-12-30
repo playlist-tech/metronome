@@ -976,7 +976,14 @@ func collectReviewEntries(sl flow.Slice, settings flow.ReviewSettings, activity 
 		if matched, _ := commandBody(review.Body, settings.Command); (sl.Status == flow.SliceApproved && review.State == ReviewApproved && !matched) || scope.cover.coversApprovedBody(review, settings, scope.head) {
 			continue
 		}
-		if scope.ignoreChecked || ignoredReview(review, settings, activity) == "" {
+		ignored := ""
+		if !scope.ignoreChecked {
+			var err error
+			if ignored, err = ignoredReview(review, settings, sl, activity, canWrite); err != nil {
+				return nil, bareCommand, err
+			}
+		}
+		if ignored == "" {
 			if err := addComment(review.Comment, "review", review.CommitSHA == scope.head, false); err != nil {
 				return nil, bareCommand, err
 			}

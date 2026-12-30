@@ -65,18 +65,35 @@ func ignoredConversation(comment Comment, settings flow.ReviewSettings) string {
 	return ""
 }
 
-func ignoredReview(review ReviewBody, settings flow.ReviewSettings, activity *Activity) string {
+// ignoredReview reports why a trusted bot's no-findings review is not feedback. The
+// review still counts while the bot has a comment in an open thread. A thread the
+// poller resolved stays answered unless a counted comment pushed back after the
+// poller's latest reply.
+func ignoredReview(review ReviewBody, settings flow.ReviewSettings, sl flow.Slice, activity *Activity, canWrite func(string) (bool, error)) (string, error) {
 	if review.State == ReviewChangesRequested {
-		return ""
+		return "", nil
 	}
 	if matched, _ := commandBody(review.Body, settings.Command); matched || len(settings.NoFindingsPatterns) == 0 || !isBotAuthor(review.Author) || !IsNoFindings(settings, review.Body) {
-		return ""
+		return "", nil
 	}
 	author := flow.NormalizeBotLogin(review.Author.Login)
 	for _, thread := range activity.Threads {
-		if !settledResolved(thread, activity.Viewer) && slices.ContainsFunc(thread.Comments, func(c Comment) bool { return flow.NormalizeBotLogin(c.Author.Login) == author }) {
-			return ""
+		if !slices.ContainsFunc(thread.Comments, func(c Comment) bool { return flow.NormalizeBotLogin(c.Author.Login) == author }) {
+			continue
+		}
+		if !thread.Resolved {
+			return "", nil
+		}
+		if !pollerResolved(thread, activity.Viewer) {
+			continue
+		}
+		pushback, err := reopenPushback(thread, sl, settings, activity, canWrite)
+		if err != nil {
+			return "", err
+		}
+		if pushback != nil {
+			return "", nil
 		}
 	}
-	return noFindingsReason
+	return noFindingsReason, nil
 }

@@ -120,7 +120,13 @@ func assessFeedback(sl flow.Slice, settings flow.ReviewSettings, owner string, s
 		if err != nil {
 			return result, err
 		}
-		ok = ok && ignoredReview(r, settings, read.Activity) == ""
+		if ok {
+			ignored, err := ignoredReview(r, settings, sl, read.Activity, canWrite)
+			if err != nil {
+				return result, err
+			}
+			ok = ignored == ""
+		}
 		if verdict, found := verdicts[r.ID]; found && verdict.startsRework() && !ok {
 			ok = !slices.Contains(sl.ReviewHandled, r.ID) && r.CreatedAt.After(anchor) && strings.TrimSpace(r.Body) != ""
 		}
