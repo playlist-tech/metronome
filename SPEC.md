@@ -2448,8 +2448,9 @@ readiness and does not refuse Metronome's merge, until a later comment counts ag
 later comment counts when it is trusted feedback under the usual rules; for readiness and the merge gate,
 any later comment other than Metronome's own reply counts.
 A thread the poller itself resolved after its reply (GitHub reports `resolvedBy` as the poller's viewer login,
-which for a poller running as an app matches with or without the `[bot]` suffix however GitHub types the actor,
-and the thread holds a Metronome reply) is treated the same way: the thread reopens when a later comment
+and the thread holds a Metronome reply; a resolver whose own reported type is a bot, or, with no reported type,
+whose login ends in `[bot]`, matches the viewer login with or without the `[bot]` suffix, and any other resolver
+matches only the exact viewer login) is treated the same way: the thread reopens when a later comment
 counts against it, so a trusted reviewer's pushback is acted on instead of ignored. The poller unresolves the
 thread on GitHub and records the forward-only `review_thread_reopened` event naming the thread and the
 triggering comment; a failed unresolve is reported in poll health and retried, and the decision does not wait
@@ -2460,9 +2461,10 @@ the cap no rework or review entry starts for that thread and the item owner gets
 the thread and the reopen count; the ask clears on an answer or when someone other than the poller resolves
 the thread. The same reopening, counting and cap ask run for an approved slice, so pushback on a thread the
 poller resolved is never left unseen there. A trusted bot's no-findings review body does not start rework
-through a thread past the cap. GitHub reports the resolver's actor type with its login, and only a resolver
-reported as a bot counts as the poller when the poller is a bot, so a person whose login equals the app's slug
-is a person.
+through a thread past the cap. GitHub reports the resolver's actor type with its login, and only the
+resolver's own identity decides whether it is a bot, never the viewer's: a resolver reported as a bot (or, with
+no reported type, one whose login ends in `[bot]`) counts as the poller when it matches the app, so a person
+whose login equals the app's slug is a person and their resolution is respected.
 The triage and standing-approval rules below extend these conventions to held and approved PRs.
 
 ### Review command tracking

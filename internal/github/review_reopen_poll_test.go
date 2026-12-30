@@ -58,14 +58,20 @@ func TestPollReopensPollerResolvedThreadOnTrustedPushback(t *testing.T) {
 	}
 }
 
-// GitHub may report the poller app as the resolver under its plain slug, typed User or
-// with no type, while the viewer login carries the [bot] suffix.
-func TestPollReopensThreadResolvedByTheAppReportedAsAUser(t *testing.T) {
-	for _, kind := range []string{"User", ""} {
-		t.Run("type "+kind, func(t *testing.T) {
+// Only the resolver's own identity decides whether it is the poller: a resolver GitHub
+// types as Bot, or one with no reported type whose login ends in [bot], matches the app's
+// viewer login with or without the suffix. A User-typed resolver whose login equals the
+// app's slug is a person, so its resolution is respected.
+func TestPollReopensThreadResolvedByTheAppByResolverIdentity(t *testing.T) {
+	for name, tc := range map[string]struct{ resolver, kind string }{
+		"bot type, plain slug":     {"example", "Bot"},
+		"bot type, suffixed login": {"example[bot]", "Bot"},
+		"no type, suffixed login":  {"example[bot]", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
 			test := newCommandPollWithReviewDefaults(t, true, flow.PartialReviewSettings{QuietSeconds: new(0)})
-			test.pollerResolved("example", github.Author{Login: "sam", Person: true})
-			test.reviews.activity.Threads[0].ResolverType = kind
+			test.pollerResolved(tc.resolver, github.Author{Login: "sam", Person: true})
+			test.reviews.activity.Threads[0].ResolverType = tc.kind
 			result := test.rawPoll()
 			if !recordedEvent(result, "review-thread-reopened") || len(result.Errors) != 0 || test.reviews.unresolutions != 1 {
 				t.Fatalf("result %+v, unresolutions %d", result, test.reviews.unresolutions)
@@ -75,9 +81,20 @@ func TestPollReopensThreadResolvedByTheAppReportedAsAUser(t *testing.T) {
 			}
 		})
 	}
+	for name, kind := range map[string]string{"user type": "User", "no type": ""} {
+		t.Run("person named like the app, "+name, func(t *testing.T) {
+			test := newCommandPollWithReviewDefaults(t, true, flow.PartialReviewSettings{QuietSeconds: new(0)})
+			test.pollerResolved("example", github.Author{Login: "sam", Person: true})
+			test.reviews.activity.Threads[0].ResolverType = kind
+			result := test.rawPoll()
+			if recordedEvent(result, "review-thread-reopened") || test.reviews.unresolutions != 0 || len(slice(t, test.engine).ThreadReopens) != 0 {
+				t.Fatalf("a person's resolution was taken for the poller's: %+v", result)
+			}
+		})
+	}
 	test := newCommandPollWithReviewDefaults(t, true, flow.PartialReviewSettings{QuietSeconds: new(0)})
 	test.pollerResolved("example", github.Author{Login: "stranger-bot", Bot: true})
-	test.reviews.activity.Threads[0].ResolverType = "User"
+	test.reviews.activity.Threads[0].ResolverType = "Bot"
 	if result := test.rawPoll(); recordedEvent(result, "review-thread-reopened") || test.reviews.unresolutions != 0 {
 		t.Fatalf("an untrusted later comment reopened the thread: %+v", result)
 	}

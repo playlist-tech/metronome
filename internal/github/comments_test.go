@@ -788,3 +788,30 @@ func TestCommandTriggersSkipConsumedCommands(t *testing.T) {
 		}
 	}
 }
+
+func TestCommandsToRecordScansPollerResolvedThreads(t *testing.T) {
+	_, sl, snap := commandGapFixture()
+	sl.PR.Repo, sl.PR.Number = snap.Repo, snap.Number
+	floor := sl.PR.FirstSeenAt.Add(time.Minute)
+	sl.CommandTracking = &flow.CommandTracking{Repo: snap.Repo, Number: snap.Number, Since: floor}
+	thread := func(id, resolver string) Thread {
+		return Thread{ID: id, Path: "app.go", Line: 3, Resolved: true, ResolvedBy: resolver, ResolverType: "Bot", Comments: []Comment{
+			gapFixtureComment(id+"-open", "Please add a test", floor.Add(time.Second)),
+			{ID: id + "-reply", Author: Author{Login: "example[bot]", Bot: true}, Body: "Added.\n" + replyMarker + " r1 " + id + "-open -->", CreatedAt: floor.Add(2 * time.Second)},
+			gapFixtureComment(id+"-command", "/metronome fix\nStill missing", floor.Add(3*time.Second)),
+		}}
+	}
+	settled := thread("settled", "acme")
+	settled.ResolverType = "User"
+	activity := &Activity{Visibility: "PRIVATE", Viewer: "example[bot]", Threads: []Thread{thread("poller", "example[bot]"), settled}}
+	settings := flow.DefaultReviewSettings()
+	canWrite := func(string) (bool, error) { return true, nil }
+	commands, err := commandsToRecord(sl, settings, activity, false, canWrite)
+	if err != nil || len(commands) != 1 || commands[0].CommandID != "poller-command" || commands[0].EntryID != "poller" || commands[0].Kind != "thread" {
+		t.Fatalf("a command in a poller-resolved thread was not recorded, or a settled one was: %+v %v", commands, err)
+	}
+	commands, err = commandsToRecord(sl, settings, activity, true, canWrite)
+	if err != nil || len(commands) != 2 {
+		t.Fatalf("including resolved threads gave %+v %v", commands, err)
+	}
+}

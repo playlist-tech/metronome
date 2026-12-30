@@ -526,7 +526,7 @@ func commandsToRecord(sl flow.Slice, settings flow.ReviewSettings, activity *Act
 		return nil
 	}
 	for _, thread := range activity.Threads {
-		if thread.Resolved && !includeResolved {
+		if !includeResolved && settledResolved(thread, activity.Viewer) {
 			continue
 		}
 		for _, comment := range thread.Comments {

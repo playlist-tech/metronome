@@ -133,7 +133,7 @@ func TestLiveReviewEntriesHonorTheReopenCap(t *testing.T) {
 	}
 }
 
-func TestResolverIsViewerKeysOnABotIdentity(t *testing.T) {
+func TestResolverIsViewerKeysOnTheResolversIdentity(t *testing.T) {
 	thread := func(login, kind string) Thread { return Thread{Resolved: true, ResolvedBy: login, ResolverType: kind} }
 	for name, tc := range map[string]struct {
 		thread Thread
@@ -142,9 +142,9 @@ func TestResolverIsViewerKeysOnABotIdentity(t *testing.T) {
 	}{
 		"the app resolved it":                  {thread("example", "Bot"), "example[bot]", true},
 		"the app resolved it, suffixed login":  {thread("example[bot]", "Bot"), "example[bot]", true},
-		"app reported as User, plain login":    {thread("example", "User"), "example[bot]", true},
+		"person named like the app (User)":     {thread("example", "User"), "example[bot]", false},
 		"type unreported, suffixed bot login":  {thread("example[bot]", ""), "example[bot]", true},
-		"type unreported, plain login":         {thread("example", ""), "example[bot]", true},
+		"type unreported, plain login":         {thread("example", ""), "example[bot]", false},
 		"a person resolved it for a user poll": {thread("example", "User"), "example", true},
 		"another person for a user poll":       {thread("acme", "User"), "example", false},
 		"another user reported as User":        {thread("other", "User"), "example[bot]", false},
@@ -161,12 +161,18 @@ func TestResolverIsViewerKeysOnABotIdentity(t *testing.T) {
 	if pollerResolved(person, "example[bot]") {
 		t.Fatal("a person's resolution read as the poller's")
 	}
-	for _, kind := range []string{"Bot", "User", ""} {
-		app := reopenThread("example", Author{Login: "reviewer", Person: true})
-		app.ResolverType = kind
+	for _, tc := range []struct{ login, kind string }{{"example", "Bot"}, {"example[bot]", "Bot"}, {"example[bot]", ""}} {
+		app := reopenThread(tc.login, Author{Login: "reviewer", Person: true})
+		app.ResolverType = tc.kind
 		app.Comments[1].Author = Author{Login: "example[bot]", Bot: true}
 		if !pollerResolved(app, "example[bot]") {
-			t.Fatalf("the app's own resolution reported as %q was not read as the poller's", kind)
+			t.Fatalf("the app's own resolution by %q reported as %q was not read as the poller's", tc.login, tc.kind)
 		}
+	}
+	slug := reopenThread("example", Author{Login: "reviewer", Person: true})
+	slug.ResolverType = "User"
+	slug.Comments[1].Author = Author{Login: "example[bot]", Bot: true}
+	if pollerResolved(slug, "example[bot]") || !settledResolved(slug, "example[bot]") {
+		t.Fatal("a User-typed resolver named like the app's slug read as the poller")
 	}
 }
