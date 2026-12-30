@@ -434,6 +434,8 @@ func TestSubmitLiveReviewReplies(t *testing.T) {
 			}
 			source.activityErr = nil
 			test.snap.HeadSHA = "head-b"
+			// The poller's reply must be stamped strictly after the reviewer's comment.
+			test.clock = test.clock.Add(time.Second)
 			test.poll("pr-opened", "checks", "review-replies", "ready-for-review")
 			if source.threadPosts != 1 || source.resolutions != 1 || !source.activity.Threads[0].Resolved ||
 				strings.Contains(strings.Join(source.conversationBodies, "\n"), " unreported -->") || len(slice(t, test.engine).PendingReplies) != 0 {

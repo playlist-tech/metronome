@@ -393,8 +393,9 @@ func answeredOpen(thread Thread, answered []flow.AnsweredThread, viewer string, 
 		return false, nil
 	}
 	at := thread.Comments[reply].CreatedAt
+	strict := pollerResolved(thread, viewer)
 	for index, comment := range thread.Comments {
-		if index == reply || comment.CreatedAt.Before(at) {
+		if index == reply || comment.CreatedAt.Before(at) || (strict && !comment.CreatedAt.After(at)) {
 			continue
 		}
 		if ok, err := reopens(comment); ok || err != nil {
