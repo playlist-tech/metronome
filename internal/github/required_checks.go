@@ -124,11 +124,13 @@ func (snap *Snapshot) requiredOnlyUnstable() bool {
 }
 
 // OptionalChecks are the failing optional checks at a head whose required set was read and nonempty, with the
-// GitHub Actions run holding each (0 for none) and the runs that still have a check running.
+// GitHub Actions run holding each (0 for none), the runs that still have a check running, and the latest start of a
+// required check in each GitHub Actions run that holds one.
 type OptionalChecks struct {
-	Checks   []OptionalCheck
-	BusyRuns []int64
-	FailedAt time.Time
+	Checks         []OptionalCheck
+	BusyRuns       []int64
+	FailedAt       time.Time
+	RequiredStarts map[int64]time.Time
 }
 
 type OptionalCheck struct {
@@ -160,6 +162,14 @@ func optionalFailing(latest map[[4]string]checkObs, anyRequired bool) OptionalCh
 	for _, check := range latest {
 		if check.result() == ChecksPending && check.runID != 0 && runs[check.runID] {
 			optional.BusyRuns = append(optional.BusyRuns, check.runID)
+		}
+		if check.required && check.typename == "CheckRun" && check.runID != 0 && runs[check.runID] {
+			if optional.RequiredStarts == nil {
+				optional.RequiredStarts = map[int64]time.Time{}
+			}
+			if check.started.After(optional.RequiredStarts[check.runID]) {
+				optional.RequiredStarts[check.runID] = check.started
+			}
 		}
 	}
 	slices.Sort(optional.BusyRuns)

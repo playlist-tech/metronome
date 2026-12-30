@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/jystringfellow/metronome/internal/api"
 	"github.com/jystringfellow/metronome/internal/flow"
@@ -15,13 +16,28 @@ type optionalRerunPlan struct {
 	runs    []int64
 	covered []string
 	other   []string
+	invalid []string
+	over    []string
 	wait    string
 }
 
+// requiredRerunsAt are the times of this head's required re-runs: the before- or after-approval re-run and the rework
+// loop guard's re-run.
+func requiredRerunsAt(sl flow.Slice, head string) []time.Time {
+	var at []time.Time
+	if attempt := sl.ChecksRerun; attempt != nil && attempt.HeadSHA == head {
+		at = append(at, attempt.At)
+	}
+	if attempt := sl.ReworkGuard; attempt != nil && attempt.HeadSHA == head && attempt.Guard == flow.ReworkGuardRerun {
+		at = append(at, attempt.At)
+	}
+	return at
+}
+
 // planOptionalRerun decides the one re-run of a head's failing optional checks under merge.on_optional_red: rerun.
-// A run that also holds a failing required check is left to the required path, and an optional check whose run
-// started after this head's required re-run was requested is counted as re-run by it, so no run is requested twice
-// at a head.
+// A run that also holds a failing required check is left to the required path, and a run whose required check
+// started after one of this head's required re-runs was requested was re-run by it, so no run is requested twice at
+// a head.
 func planOptionalRerun(sl flow.Slice, snap *Snapshot) (optionalRerunPlan, bool) {
 	var plan optionalRerunPlan
 	if snap == nil || snap.State != PROpen || snap.Draft || !snap.ChecksRead || !snap.AnyRequired || len(snap.OptionalFailing.Checks) == 0 {
@@ -33,11 +49,8 @@ func planOptionalRerun(sl flow.Slice, snap *Snapshot) (optionalRerunPlan, bool) 
 	if sl.Status != flow.SlicePROpen && sl.Status != flow.SliceInReview && sl.Status != flow.SliceApproved {
 		return plan, false
 	}
-	required := sl.ChecksRerun
-	if required != nil && required.HeadSHA != snap.HeadSHA {
-		required = nil
-	}
-	if snap.HeadChecks == ChecksFailure && required == nil {
+	reruns := requiredRerunsAt(sl, snap.HeadSHA)
+	if snap.HeadChecks == ChecksFailure && len(reruns) == 0 {
 		plan.wait = "waiting for the required checks' re-run or rework decision"
 		return plan, true
 	}
@@ -45,19 +58,37 @@ func planOptionalRerun(sl flow.Slice, snap *Snapshot) (optionalRerunPlan, bool) 
 	if snap.HeadChecks == ChecksFailure {
 		shared = snap.RerunScope.Runs
 	}
+	rerunByRequired := func(run int64) bool {
+		if slices.Contains(shared, run) {
+			return true
+		}
+		started, ok := snap.OptionalFailing.RequiredStarts[run]
+		return ok && slices.ContainsFunc(reruns, func(at time.Time) bool { return started.After(at) })
+	}
+	var names []string
 	for _, check := range snap.OptionalFailing.Checks {
+		name := check.Report.Name
 		switch {
 		case check.Run == 0 || !check.Report.Actions || check.Report.Rerun != flow.RerunCapable:
-			plan.other = append(plan.other, check.Report.Name)
-		case slices.Contains(shared, check.Run) || (required != nil && check.Report.StartedAt.After(required.At)):
-			plan.covered = append(plan.covered, check.Report.Name)
+			plan.other = append(plan.other, name)
+		case rerunByRequired(check.Run):
+			plan.covered = append(plan.covered, name)
+		case !flow.ValidOptionalRerunCheck(name):
+			plan.invalid = append(plan.invalid, name)
+		case (!slices.Contains(names, name) && len(names) == flow.MaxOptionalRerunChecks) ||
+			(!slices.Contains(plan.runs, check.Run) && len(plan.runs) == flow.MaxOptionalRerunChecks):
+			plan.over = append(plan.over, name)
 		default:
 			plan.checks = append(plan.checks, check.Report)
-			plan.runs = append(plan.runs, check.Run)
+			if !slices.Contains(names, name) {
+				names = append(names, name)
+			}
+			if !slices.Contains(plan.runs, check.Run) {
+				plan.runs = append(plan.runs, check.Run)
+			}
 		}
 	}
 	slices.Sort(plan.runs)
-	plan.runs = slices.Compact(plan.runs)
 	if slices.ContainsFunc(plan.runs, func(run int64) bool { return slices.Contains(snap.OptionalFailing.BusyRuns, run) }) {
 		plan.wait = "waiting for the optional checks' runs to finish"
 	}
@@ -73,7 +104,8 @@ func (plan optionalRerunPlan) names() []string {
 	return slices.Compact(names)
 }
 
-// optionalRerun records the head's one optional re-run and then asks the check provider to re-run those checks.
+// optionalRerun asks the check provider to re-run the head's failing optional checks once, then records that re-run
+// in the head's optional re-run record. A request the provider fails leaves no record, so the next poll asks again.
 // Optional checks never gate anything, so neither the request nor its result changes the head's check state.
 func (p Poller) optionalRerun(ctx context.Context, sl flow.Slice, snap *Snapshot, res *PollResult) {
 	plan, ok := planOptionalRerun(sl, snap)
@@ -83,19 +115,24 @@ func (p Poller) optionalRerun(ctx context.Context, sl flow.Slice, snap *Snapshot
 	if len(plan.other) > 0 {
 		res.Notes = append(res.Notes, fmt.Sprintf("%s: optional checks on %s not re-run: not GitHub Actions runs: %s", sl.ID, short(snap.HeadSHA), mergeDetail(strings.Join(plan.other, ", "))))
 	}
+	if len(plan.invalid) > 0 {
+		res.Notes = append(res.Notes, fmt.Sprintf("%s: %d optional checks on %s not re-run: name empty, not a single line or over 200 bytes", sl.ID, len(plan.invalid), short(snap.HeadSHA)))
+	}
+	if len(plan.over) > 0 {
+		res.Notes = append(res.Notes, fmt.Sprintf("%s: optional checks on %s not re-run: over the limit of %d checks and %d runs per re-run: %s", sl.ID, short(snap.HeadSHA), flow.MaxOptionalRerunChecks, flow.MaxOptionalRerunChecks, mergeDetail(strings.Join(plan.over, ", "))))
+	}
 	if len(plan.checks) == 0 {
+		return
+	}
+	if err := p.requestRerun(ctx, RerunRequest{Repo: snap.Repo, HeadSHA: snap.HeadSHA, Checks: plan.checks, Scope: RerunScope{Scoped: true, Runs: plan.runs}}); err != nil {
+		res.Notes = append(res.Notes, fmt.Sprintf("%s: optional checks re-run request failed on %s: %s; will ask again on the next poll", sl.ID, short(snap.HeadSHA), mergeDetail(err.Error())))
 		return
 	}
 	req := api.GitHubRequest{SliceID: sl.ID, Repo: snap.Repo, Number: snap.Number, HeadSHA: snap.HeadSHA, FailedAt: snap.OptionalFailing.FailedAt, OptionalChecks: plan.names(), Runs: plan.runs}
 	action := Action{Event: "optional-checks-rerun", RequestID: fmt.Sprintf("github:%s:%s#%d:optional-rerun:%s", sl.ID, snap.Repo, snap.Number, snap.HeadSHA), Request: req}
 	var out flow.Result
-	if !p.postMergeAction(ctx, action, &out, res) {
-		return
-	}
-	res.Recorded = append(res.Recorded, action)
-	err := p.requestRerun(ctx, RerunRequest{Repo: snap.Repo, HeadSHA: snap.HeadSHA, Checks: plan.checks, Scope: RerunScope{Scoped: true, Runs: plan.runs}})
-	if err != nil {
-		res.Notes = append(res.Notes, fmt.Sprintf("%s: optional checks re-run request failed on %s: %s; not retried at this head", sl.ID, short(snap.HeadSHA), mergeDetail(err.Error())))
+	if p.postMergeAction(ctx, action, &out, res) {
+		res.Recorded = append(res.Recorded, action)
 	}
 }
 

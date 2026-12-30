@@ -37,7 +37,7 @@ optional `merged` and `closed` after them (in either order):
 | --- | --- | --- |
 | `ready` | The live PR is open and not a draft | Unknown |
 | `checks_green` | Ready and the live head's check rollup succeeds | Latest completion among the latest rollup runs; unknown if any time is missing |
-| `in_review` | Current open non-draft PR and head admitted by the poller's ready-for-review hold, with live required checks green | Qualifying `pr_ready_for_review` event (`InReviewAt`) |
+| `in_review` | Current open non-draft PR and head admitted by the poller's ready-for-review hold, with live required checks green (and, under the workstream's `merge.on_optional_red: enforce`, its optional checks) | Qualifying `pr_ready_for_review` event (`InReviewAt`) |
 | `review_ready` | Green live rollup and the [human-review readiness gate](runners.md#human-review-readiness) is Ready for the current tracked PR and head | Latest of checks green, qualifying required-review submissions on the head, and all review thread comments, including replies and resolved threads |
 | `approved` | Ready and Metronome's current slice PR is approved on the live head | The `pr_approved` event for that approval |
 | `merge_ready` | Approved, with an open merge ask, green live checks, not conflicting, and neither dirty nor behind | When the merge ask was raised |

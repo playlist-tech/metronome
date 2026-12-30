@@ -8,7 +8,13 @@ import (
 	"time"
 )
 
-const maxOptionalRerunChecks = 100
+// MaxOptionalRerunChecks bounds the checks, and separately the runs, one optional re-run request may name.
+const MaxOptionalRerunChecks = 100
+
+// ValidOptionalRerunCheck reports whether name is a check name an optional re-run request may carry.
+func ValidOptionalRerunCheck(name string) bool {
+	return strings.TrimSpace(name) != "" && singleLineText(name, 200)
+}
 
 // OptionalRerun is a slice's per-head record of the one re-run of its failing optional checks under
 // merge.on_optional_red: rerun. It is kept apart from ChecksRerun and ReworkGuard, so it never spends or delays
@@ -32,7 +38,7 @@ type OptionalRerunRequest struct {
 	Runs     []int64   `json:"runs,omitempty"`
 }
 
-// OptionalChecksRerunRequested records the one re-run of a head's failing optional checks before the provider is asked.
+// OptionalChecksRerunRequested records the one re-run of a head's failing optional checks the provider accepted.
 func (e *Engine) OptionalChecksRerunRequested(ctx context.Context, actor, requestID string, req OptionalRerunRequest) (Result, error) {
 	ctx = e.requirePermission(ctx, "github", Subject{}, "")
 	return e.execute(ctx, actor, requestID, func(d *decider) error {
@@ -47,15 +53,13 @@ func (e *Engine) OptionalChecksRerunRequested(ctx context.Context, actor, reques
 		checks := slices.Clone(req.Checks)
 		slices.Sort(checks)
 		checks = slices.Compact(checks)
-		if len(checks) == 0 || len(checks) > maxOptionalRerunChecks || slices.ContainsFunc(checks, func(name string) bool {
-			return strings.TrimSpace(name) == "" || !singleLineText(name, 200)
-		}) {
+		if len(checks) == 0 || len(checks) > MaxOptionalRerunChecks || slices.ContainsFunc(checks, func(name string) bool { return !ValidOptionalRerunCheck(name) }) {
 			return fail(CodeInvalid, "invalid optional checks")
 		}
 		runs := slices.Clone(req.Runs)
 		slices.Sort(runs)
 		runs = slices.Compact(runs)
-		if len(runs) > maxOptionalRerunChecks || slices.ContainsFunc(runs, func(run int64) bool { return run <= 0 }) {
+		if len(runs) > MaxOptionalRerunChecks || slices.ContainsFunc(runs, func(run int64) bool { return run <= 0 }) {
 			return fail(CodeInvalid, "invalid optional check runs")
 		}
 		if sl.OptionalRerun.AtHead(req.HeadSHA) {

@@ -1,6 +1,7 @@
 package github_test
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -234,7 +235,9 @@ func TestOneActionsRunWithRequiredAndOptionalFailuresIsRerunOnce(t *testing.T) {
 	}
 	fixture.now = fixture.now.Add(time.Minute)
 	rerunAt := fixture.now.Format(time.RFC3339)
-	fixture.setChecks(greenBuild(), lint("FAILURE", rerunAt, sharedRun))
+	rerunBuild := greenBuild()
+	rerunBuild.started = rerunAt
+	fixture.setChecks(rerunBuild, lint("FAILURE", rerunAt, sharedRun))
 	for range 2 {
 		pollRecorded(t, fixture)
 		fixture.now = fixture.now.Add(time.Minute)
@@ -342,5 +345,59 @@ func TestOptionalRedEnforcePendingOptionalCheckHoldsTheSettleRule(t *testing.T) 
 				t.Fatal("the push must start once the optional check is terminal")
 			}
 		})
+	}
+}
+
+func TestOptionalRerunRequestStaysWithinTheEngineLimits(t *testing.T) {
+	fixture := newChecksPollFixture(t)
+	setOptionalRed(t, fixture, "rerun")
+	specs := []checkSpec{greenBuild(), {name: "lint\nsecond line", status: "COMPLETED", conclusion: "FAILURE", started: lintFailureAt, run: 9999}}
+	for i := range 150 {
+		specs = append(specs, checkSpec{name: fmt.Sprintf("lint-%03d", i), status: "COMPLETED", conclusion: "FAILURE", started: lintFailureAt, run: int64(1000 + i)})
+	}
+	fixture.setChecks(specs...)
+	got, notes := pollRecorded(t, fixture)
+	if !slices.Contains(got, "optional-checks-rerun") || !strings.Contains(notes, "over the limit of 100 checks and 100 runs per re-run") ||
+		!strings.Contains(notes, "1 optional checks on aaa not re-run: name empty, not a single line or over 200 bytes") {
+		t.Fatal(got, notes)
+	}
+	current := slice(t, fixture.engine)
+	if !current.OptionalRerun.AtHead("aaa") || len(current.OptionalRerun.Checks) != flow.MaxOptionalRerunChecks || len(current.OptionalRerun.Runs) != flow.MaxOptionalRerunChecks ||
+		slices.Contains(current.OptionalRerun.Checks, "lint\nsecond line") {
+		t.Fatal(current.OptionalRerun)
+	}
+	if fixture.merges.reruns != 1 || len(fixture.merges.scopes[0].Runs) != flow.MaxOptionalRerunChecks {
+		t.Fatal(fixture.merges)
+	}
+	fixture.now = fixture.now.Add(time.Minute)
+	if got, _ := pollRecorded(t, fixture); len(got) != 0 || fixture.merges.reruns != 1 {
+		t.Fatal(got, fixture.merges)
+	}
+}
+
+func TestOptionalRerunProviderFailureLeavesTheHeadToRetry(t *testing.T) {
+	fixture := newChecksPollFixture(t)
+	setOptionalRed(t, fixture, "rerun")
+	fixture.merges.err = errors.New("rerun unavailable")
+	fixture.setChecks(greenBuild(), lint("FAILURE", lintFailureAt, 2))
+	got, notes := pollRecorded(t, fixture)
+	if slices.Contains(got, "optional-checks-rerun") || !strings.Contains(notes, "optional checks re-run request failed on aaa: rerun unavailable; will ask again on the next poll") ||
+		strings.Contains(notes, "waiting for the result") || !strings.Contains(notes, "re-run once per head: not re-run yet") {
+		t.Fatal(got, notes)
+	}
+	if current := slice(t, fixture.engine); current.OptionalRerun != nil || fixture.merges.reruns != 1 {
+		t.Fatal("a failed request must not mark the head done", current.OptionalRerun, fixture.merges)
+	}
+	fixture.merges.err = nil
+	fixture.now = fixture.now.Add(time.Minute)
+	if got, _ := pollRecorded(t, fixture); !slices.Equal(got, []string{"optional-checks-rerun"}) {
+		t.Fatal(got)
+	}
+	if current := slice(t, fixture.engine); !current.OptionalRerun.AtHead("aaa") || fixture.merges.reruns != 2 {
+		t.Fatal(current.OptionalRerun, fixture.merges)
+	}
+	fixture.now = fixture.now.Add(time.Minute)
+	if got, _ := pollRecorded(t, fixture); len(got) != 0 || fixture.merges.reruns != 2 {
+		t.Fatal(got, fixture.merges)
 	}
 }

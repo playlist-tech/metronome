@@ -123,3 +123,55 @@ func TestOptionalRerunReviewStatusNamesTheOutcome(t *testing.T) {
 		t.Fatal("a record names only its own head")
 	}
 }
+
+func optionalRerunSlice() flow.Slice {
+	return flow.Slice{ID: "I1.1", Status: flow.SliceInReview, PR: &flow.PR{Repo: "acme/app", Number: 7, HeadSHA: "aaa"}}
+}
+
+func TestOptionalRerunSkipsARunTheReworkGuardReran(t *testing.T) {
+	guardAt := time.Date(2026, 12, 1, 9, 3, 0, 0, time.UTC)
+	rerunBuild := strings.Replace(requiredSuccess, "09:00:00Z", "09:04:00Z", 1)
+	sharedLint := strings.Replace(strings.Replace(optionalFailure, `"databaseId":2`, `"databaseId":47120291675`, 1), "09:01:00Z", "09:04:00Z", 1)
+	snap := optionalSnapshot(t, flow.OptionalRedRerun, rerunBuild, sharedLint)
+	if snap.HeadChecks != ChecksSuccess {
+		t.Fatal(snap)
+	}
+	for name, attempt := range map[string]func(*flow.Slice){
+		"rework guard": func(sl *flow.Slice) {
+			sl.ReworkGuard = &flow.HeadAttempt{HeadSHA: "aaa", At: guardAt, Guard: flow.ReworkGuardRerun}
+		},
+		"required re-run": func(sl *flow.Slice) { sl.ChecksRerun = &flow.HeadAttempt{HeadSHA: "aaa", At: guardAt} },
+	} {
+		sl := optionalRerunSlice()
+		attempt(&sl)
+		plan, ok := planOptionalRerun(sl, snap)
+		if !ok || plan.wait != "" || len(plan.checks) != 0 || !slices.Equal(plan.covered, []string{"lint"}) {
+			t.Fatalf("%s: a run its required re-run already re-ran must not be requested again: %+v", name, plan)
+		}
+	}
+	for name, attempt := range map[string]*flow.HeadAttempt{
+		"guard ask":  {HeadSHA: "aaa", At: guardAt, Guard: flow.ReworkGuardAsk, Resolved: true},
+		"other head": {HeadSHA: "bbb", At: guardAt, Guard: flow.ReworkGuardRerun},
+	} {
+		sl := optionalRerunSlice()
+		sl.ReworkGuard = attempt
+		if plan, ok := planOptionalRerun(sl, snap); !ok || !slices.Equal(plan.runs, []int64{47120291675}) {
+			t.Fatalf("%s: %+v", name, plan)
+		}
+	}
+}
+
+func TestOptionalRerunLateStartingRunOutsideTheRequiredScopeIsRerunOnce(t *testing.T) {
+	sl := optionalRerunSlice()
+	sl.ChecksRerun = &flow.HeadAttempt{HeadSHA: "aaa", At: time.Date(2026, 12, 1, 9, 3, 0, 0, time.UTC)}
+	late := strings.Replace(optionalFailure, "09:01:00Z", "09:05:00Z", 1)
+	snap := optionalSnapshot(t, flow.OptionalRedRerun, requiredSuccess, late)
+	plan, ok := planOptionalRerun(sl, snap)
+	if !ok || plan.wait != "" || len(plan.covered) != 0 || !slices.Equal(plan.names(), []string{"lint"}) || !slices.Equal(plan.runs, []int64{2}) {
+		t.Fatalf("a late-starting run the required re-run did not cover must get its own re-run: %+v", plan)
+	}
+	sl.OptionalRerun = &flow.OptionalRerun{HeadSHA: "aaa", Checks: []string{"lint"}, Runs: []int64{2}}
+	if _, ok := planOptionalRerun(sl, snap); ok {
+		t.Fatal("only once per head")
+	}
+}

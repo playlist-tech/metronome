@@ -612,14 +612,14 @@ func (reader teamReviewReader) selectStage(ctx context.Context, candidate flow.T
 	if pr.State == github.PROpen && !pr.Draft && candidate.Current && flow.ValidTeamNoticeHead(pr.HeadSHA) &&
 		candidate.InReviewSHA != "" && candidate.InReviewSHA == pr.HeadSHA && slices.Contains(stages, flow.TeamStageInReview) &&
 		flow.TeamStageRank(stage) < flow.TeamStageRank(flow.TeamStageInReview) && teamStageOwed(candidate, pr, flow.TeamStageInReview, perHead) {
-		if reader.requiredChecks(ctx, pr, candidate.ApprovalChecks).HeadChecks == github.ChecksSuccess {
+		if reader.requiredChecks(ctx, pr, candidate).HeadChecks == github.ChecksSuccess {
 			stage, reach = flow.TeamStageInReview, candidate.InReviewAt
 		}
 	}
 	green := pr.HeadChecks == github.ChecksSuccess
 	if !green && len(candidate.ApprovalChecks) > 0 && pr.State == github.PROpen && !pr.Draft {
 		// Pending approval gates hold the full rollup back; only a gate set aside by the re-read may stand in for it.
-		required := reader.requiredChecks(ctx, pr, candidate.ApprovalChecks)
+		required := reader.requiredChecks(ctx, pr, candidate)
 		green = required.HeadChecks == github.ChecksSuccess && len(required.ApprovalWaiting) > 0
 	}
 	if pr.State == github.PROpen && !pr.Draft && green && candidate.Current &&
@@ -638,12 +638,12 @@ func (reader teamReviewReader) selectStage(ctx context.Context, candidate flow.T
 	return stage
 }
 
-func (reader teamReviewReader) requiredChecks(ctx context.Context, pr github.Snapshot, approvalChecks []string) github.Snapshot {
+func (reader teamReviewReader) requiredChecks(ctx context.Context, pr github.Snapshot, candidate flow.TeamCandidate) github.Snapshot {
 	if reader.evidence != nil && reader.evidence.required != nil {
 		return *reader.evidence.required
 	}
 	observed := pr
-	observed.ApprovalChecks = approvalChecks
+	observed.ApprovalChecks, observed.OptionalRed = candidate.ApprovalChecks, candidate.OptionalRed
 	checks, ok := reader.app.prs.(github.RequiredCheckReader)
 	if !ok {
 		checks, ok = reader.app.pullRequests.(github.RequiredCheckReader)

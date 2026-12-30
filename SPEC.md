@@ -3805,15 +3805,19 @@ required set it changes nothing: no re-run, no rework, no hold and no event.
 - `ignore` (default, stored empty, so logs written before the setting replay unchanged): failing optional checks
   trigger no re-run, no rework and no hold, and record no event, exactly as before the setting existed.
 - `rerun`: at each open, non-draft head the tracker asks the provider to re-run the failing optional checks once,
-  through the same re-run action, recording the attempt first in the slice's own per-head optional re-run record
-  (`optional_checks_rerun_requested`, naming the checks and their Actions runs). That record is separate from the
-  per-head re-run record of the before- and after-approval re-runs and from the rework loop guard's, so an optional
-  re-run neither spends nor delays the head's one required-check re-run. While a required check is failing and the
-  head has no required re-run yet, the optional re-run waits for the required path's decision; a run that also
-  holds a failing required check is left to the required re-run, and an optional check whose run started after the
-  head's required re-run was requested counts as re-run by it, so no Actions run is requested twice at a head. A
-  run that still has a check running is not requested until it finishes, and an optional check the provider cannot
-  re-run is named in the poll note and not re-run. Optional checks still never set the head's check state, hold
+  through the same re-run action, and records the request the provider accepted in the slice's own per-head optional
+  re-run record (`optional_checks_rerun_requested`, naming the checks and their Actions runs). A request the provider
+  fails is named in the poll note and leaves no record, so the next poll asks again at that head. That record is
+  separate from the per-head re-run record of the before- and after-approval re-runs and from the rework loop
+  guard's, so an optional re-run neither spends nor delays the head's one required-check re-run. While a required
+  check is failing and the head has no required re-run yet (before- or after-approval, or the rework loop guard's),
+  the optional re-run waits for the required path's decision; a run that also holds a failing required check is left
+  to the required re-run, and a run with a required check that started after one of the head's required re-runs was
+  requested counts as re-run by it, so no Actions run is requested twice at a head. An optional check in any other
+  run gets its own one re-run, however late its run started. A run that still has a check running is not requested
+  until it finishes, and an optional check the provider cannot re-run is named in the poll note and not re-run. One
+  request names at most 100 checks and 100 runs, and only check names of one line of at most 200 bytes; the poll note
+  names the checks left out. Optional checks still never set the head's check state, hold
   review, block merge or queue rework, whatever the re-run shows: the required-check paths read required checks
   only. The re-run's outcome (waiting, green after the re-run, or failed again after the re-run) is named in the
   poll note and in the review status comment.
