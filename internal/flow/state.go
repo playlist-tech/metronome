@@ -429,7 +429,8 @@ type Slice struct {
 	ChecksRerun             *HeadAttempt          `json:"checks_rerun,omitempty"`
 	// ReworkGuard is the rework loop guard's own per-head record, kept apart from ChecksRerun so the guard and the
 	// after-approval re-run each get their one attempt per head.
-	ReworkGuard *HeadAttempt `json:"rework_guard,omitempty"`
+	ReworkGuard   *HeadAttempt   `json:"rework_guard,omitempty"`
+	OptionalRerun *OptionalRerun `json:"optional_rerun,omitempty"`
 	// BaseRed is set while the head's failing required checks are also red on the base branch.
 	BaseRed *BaseRed `json:"base_red,omitempty"`
 	// BaseWait is set while the head's failing required checks are still running on the base branch.

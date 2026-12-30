@@ -689,7 +689,9 @@ func TestTeamReposOrderAndCursor(t *testing.T) {
 func TestTeamNotifyCandidateOwnerProjection(t *testing.T) {
 	ctx := t.Context()
 	now := time.Now().UTC()
-	engine, err := NewEngine(ctx, DefaultConfig(), &holdTestStore{}, func() time.Time { return now })
+	cfg := DefaultConfig()
+	cfg.Operators = []string{"operator"}
+	engine, err := NewEngine(ctx, cfg, &holdTestStore{}, func() time.Time { return now })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -715,8 +717,21 @@ func TestTeamNotifyCandidateOwnerProjection(t *testing.T) {
 	}
 	for index, want := range [][3]string{{"EX-1", "pat", ""}, {"EX-2", "team", "pat"}, {"", "", ""}} {
 		got := page.Candidates[index]
-		if [3]string{got.Ref, got.ItemOwner, got.SourceOwner} != want {
+		if [3]string{got.Ref, got.ItemOwner, got.SourceOwner} != want || got.OptionalRed != "" {
 			t.Fatalf("metadata: %+v, want %v", got, want)
+		}
+	}
+	enforce := OptionalRedEnforce
+	if _, err := engine.SetMergeSettings(ctx, "operator", "", "default", PartialMergeSettings{OnOptionalRed: &enforce}); err != nil {
+		t.Fatal(err)
+	}
+	page, err = engine.TeamNotifyPathCandidates([]string{"acme/app"}, nil, now, nil, nil, nil, 10, TeamStagesPolicy{RoutePaths: true, Stages: []string{"ready"}})
+	if err != nil || len(page.Candidates) != 3 {
+		t.Fatalf("candidates: %+v (%v)", page, err)
+	}
+	for _, got := range page.Candidates {
+		if got.OptionalRed != OptionalRedEnforce {
+			t.Fatalf("a candidate carries its workstream's merge.on_optional_red: %+v", got)
 		}
 	}
 }

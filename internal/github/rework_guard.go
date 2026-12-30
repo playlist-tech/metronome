@@ -152,6 +152,9 @@ func (p Poller) reworkGuard(ctx context.Context, sl flow.Slice, snap *Snapshot, 
 	}
 	post := func(kind, detail string) bool {
 		req := api.GitHubRequest{SliceID: sl.ID, Repo: snap.Repo, Number: snap.Number, HeadSHA: snap.HeadSHA, Reason: kind, Detail: mergeDetail(detail), FailedAt: snap.rerunBaseline()}
+		if kind == "rerun" {
+			req.Runs = snap.RerunScope.Runs
+		}
 		action := Action{Event: "rework-guard", RequestID: fmt.Sprintf("github:%s:%s#%d:rework-guard:%s:%s:%d", sl.ID, snap.Repo, snap.Number, kind, snap.HeadSHA, current.StalledAt.UnixNano()), Request: req}
 		var out flow.Result
 		if !p.postMergeAction(ctx, action, &out, res) {

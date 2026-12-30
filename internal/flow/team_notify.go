@@ -228,6 +228,7 @@ func comparePRCursor(left, right PRCursor) int {
 type TeamCandidate struct {
 	ReadyRequires  string                    `json:"ready_requires,omitempty"`
 	ApprovalChecks []string                  `json:"approval_checks,omitempty"`
+	OptionalRed    string                    `json:"optional_red,omitempty"`
 	ID             string                    `json:"id"`
 	PR             string                    `json:"pr"`
 	Repo           string                    `json:"repo"`
@@ -706,6 +707,7 @@ func (s *State) teamNotifyCandidates(routes map[string]TeamRoute, after *PRCurso
 				candidate.ReadyRequires = policy
 			}
 			candidate.ApprovalChecks = settings.ApprovalChecks
+			candidate.OptionalRed = ws.MergeSettings().OnOptionalRed
 		}
 		candidate.SliceID, candidate.SliceTitle = pr.SliceID, pr.SliceTitle
 		if item := s.Items[pr.ItemID]; item != nil {

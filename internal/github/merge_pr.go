@@ -41,6 +41,7 @@ type MergeTarget struct {
 	RequiredAIAliases map[string][]string
 	AICheckRuns       bool
 	ClassicProtection string
+	OptionalRed       string
 	Answered          []flow.AnsweredThread
 }
 
@@ -125,7 +126,7 @@ func (g GH) MergePreview(ctx context.Context, target MergeTarget) (MergePreview,
 }
 
 func (g GH) manualMergeChecks(ctx context.Context, target MergeTarget, snap *Snapshot, required []mergeRequiredCheck) error {
-	snap.CheckRunApps = target.AICheckRuns
+	snap.CheckRunApps, snap.OptionalRed = target.AICheckRuns, target.OptionalRed
 	appIDs := slices.ContainsFunc(required, func(check mergeRequiredCheck) bool { return check.IntegrationID != 0 })
 	obs, err := g.readRequiredChecks(ctx, target.Host, snap, checksQuery(appIDs, target.AICheckRuns))
 	if err != nil {

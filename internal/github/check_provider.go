@@ -303,7 +303,10 @@ func (snap *Snapshot) rerunTargets() []flow.CheckReport {
 // rerunChecks sends the tracker's re-run decision to the check provider. A source that only reports checks is
 // re-run through the GitHub Actions merge actions.
 func (p Poller) rerunChecks(ctx context.Context, snap *Snapshot) error {
-	req := RerunRequest{Repo: snap.Repo, HeadSHA: snap.HeadSHA, Checks: snap.rerunTargets(), Scope: snap.RerunScope}
+	return p.requestRerun(ctx, RerunRequest{Repo: snap.Repo, HeadSHA: snap.HeadSHA, Checks: snap.rerunTargets(), Scope: snap.RerunScope})
+}
+
+func (p Poller) requestRerun(ctx context.Context, req RerunRequest) error {
 	if provider, ok := p.Source.(CheckProvider); ok {
 		return provider.RerunChecks(ctx, req)
 	}
