@@ -57,8 +57,28 @@ func settledResolved(thread Thread, viewer string) bool {
 	return thread.Resolved && !pollerResolved(thread, viewer)
 }
 
+// reopenCapped reports whether a poller-resolved thread has used up its reopenings.
+// A pushback that is itself the last recorded reopening is not capped: its unresolve
+// write may have failed, and the thread must still start rework until the write lands.
 func reopenCapped(sl flow.Slice, settings flow.ReviewSettings, thread Thread, viewer string) bool {
-	return pollerResolved(thread, viewer) && sl.ThreadReopens[thread.ID].Count >= settings.ReopenCap && settings.ReopenCap > 0
+	state := sl.ThreadReopens[thread.ID]
+	if !pollerResolved(thread, viewer) || settings.ReopenCap <= 0 || state.Count < settings.ReopenCap {
+		return false
+	}
+	return !reopenRecorded(thread, state, viewer)
+}
+
+// reopenRecorded reports whether the recorded reopening came from a comment that is
+// later than the poller's latest reply, so the thread's pending pushback was already
+// counted.
+func reopenRecorded(thread Thread, state flow.ThreadReopen, viewer string) bool {
+	reply := latestOwnReply(thread, viewer)
+	if reply < 0 || state.CommentID == "" {
+		return false
+	}
+	return slices.ContainsFunc(thread.Comments, func(comment Comment) bool {
+		return comment.ID == state.CommentID && comment.CreatedAt.After(thread.Comments[reply].CreatedAt)
+	})
 }
 
 func latestOwnReply(thread Thread, viewer string) int {
@@ -113,8 +133,12 @@ func (p Poller) reopenThreads(ctx context.Context, sl flow.Slice, snap *Snapshot
 		}
 		state := sl.ThreadReopens[thread.ID]
 		if !resolverIsViewer(thread, activity.Viewer) {
-			if thread.ResolvedBy == "" && hasOwnReply(thread, activity.Viewer) {
-				res.Notes = append(res.Notes, fmt.Sprintf("%s: resolver of review thread %s could not be read; leaving it resolved", sl.ID, thread.ID))
+			if thread.ResolvedBy == "" {
+				// An unreadable resolver fails closed: it neither raises nor clears the ask.
+				if hasOwnReply(thread, activity.Viewer) {
+					res.Notes = append(res.Notes, fmt.Sprintf("%s: resolver of review thread %s could not be read; leaving it resolved", sl.ID, thread.ID))
+				}
+				continue
 			}
 			if state.AskFlagID != "" {
 				var out flow.Result

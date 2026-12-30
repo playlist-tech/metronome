@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"container/heap"
 	"fmt"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -951,7 +952,7 @@ func (s *State) sliceHistory(sl *Slice, recorded *ReviewSettings) SliceHistory {
 			RunWindows: slices.Clone(sl.RunWindows),
 			Repo:       sl.PR.Repo, Number: sl.PR.Number, HeadSHA: sl.PR.HeadSHA, FirstSeenAt: sl.PR.FirstSeenAt,
 			Cutoff: sl.ReworkAt, SliceID: sl.ID, Approvers: slices.Clone(sl.Approvers),
-			Handled: slices.Clone(sl.ReviewHandled), Replies: slices.Clone(sl.ReviewReplies), Answered: slices.Clone(sl.ReviewAnswered), Live: true,
+			Handled: slices.Clone(sl.ReviewHandled), Replies: slices.Clone(sl.ReviewReplies), Answered: slices.Clone(sl.ReviewAnswered), ThreadReopens: maps.Clone(sl.ThreadReopens), Live: true,
 			Settings: s.liveReviewSettings(sl),
 		}
 		if recorded != nil {

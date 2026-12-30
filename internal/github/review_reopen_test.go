@@ -1,6 +1,8 @@
 package github
 
 import (
+	"context"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -83,5 +85,50 @@ func TestStatusCommentListsReopenedAndCappedThreads(t *testing.T) {
 	body = reopenedStatus(t, sl, settings, snap, read, now)
 	if !strings.Contains(body, "Not acting on, and why") || !strings.Contains(body, "reopen cap of 2 is reached") {
 		t.Fatalf("capped thread not listed under what is not acted on:\n%s", body)
+	}
+}
+
+type capSource struct{ activity *Activity }
+
+func (s capSource) Activity(context.Context, string, int) (*Activity, error) { return s.activity, nil }
+func (s capSource) CanWrite(context.Context, string, string) (bool, error)   { return true, nil }
+func (s capSource) ReplyToThread(context.Context, string, int, string, string) (string, error) {
+	panic("write")
+}
+func (s capSource) ResolveThread(context.Context, string, string) error { panic("write") }
+func (s capSource) CommentOnPR(context.Context, string, int, string) (string, error) {
+	panic("write")
+}
+
+func TestLiveReviewEntriesHonorTheReopenCap(t *testing.T) {
+	at := time.Date(2026, 12, 2, 9, 0, 0, 0, time.UTC)
+	thread := Thread{ID: "T1", Resolved: true, ResolvedBy: "example[bot]", Comments: []Comment{
+		{ID: "C1", Author: Author{Login: "sam", Person: true}, Body: "Please add a test", CreatedAt: at.Add(-30 * time.Minute)},
+		{ID: "C2", Author: Author{Login: "example[bot]", Bot: true}, Body: "Added.\n" + replyMarker + " r1 C1 -->", CreatedAt: at.Add(-20 * time.Minute)},
+		{ID: "C3", Author: Author{Login: "sam", Person: true}, Body: "That does not fix it", CreatedAt: at.Add(-10 * time.Minute)},
+	}}
+	settings := flow.DefaultReviewSettings()
+	read := func(reopens map[string]flow.ThreadReopen) []string {
+		t.Helper()
+		activity := &Activity{Viewer: "example[bot]", HeadSHA: "head", Visibility: "PRIVATE", Author: Author{Login: "pat"}, Threads: []Thread{thread}}
+		scope := flow.ReviewScope{Repo: "acme/app", Number: 7, HeadSHA: "head", SliceID: "I1.1", FirstSeenAt: at.Add(-time.Hour), Cutoff: at, Settings: settings, Live: true, ThreadReopens: reopens}
+		entries, err := (LiveReviews{Source: capSource{activity}}).LiveReviewEntries(context.Background(), scope)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var ids []string
+		for _, entry := range entries {
+			ids = append(ids, entry.ID)
+		}
+		return ids
+	}
+	if got := read(nil); !slices.Equal(got, []string{"T1"}) {
+		t.Fatalf("an uncapped poller-resolved thread gave %v, want T1", got)
+	}
+	if got := read(map[string]flow.ThreadReopen{"T1": {Count: settings.ReopenCap, CommentID: "C0"}}); len(got) != 0 {
+		t.Fatalf("a capped thread gave live entries %v", got)
+	}
+	if got := read(map[string]flow.ThreadReopen{"T1": {Count: settings.ReopenCap, CommentID: "C3"}}); !slices.Equal(got, []string{"T1"}) {
+		t.Fatalf("the last recorded reopening gave %v, want T1", got)
 	}
 }

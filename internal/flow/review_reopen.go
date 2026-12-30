@@ -99,10 +99,15 @@ func (e *Engine) ReviewReopenAskCleared(ctx context.Context, actor, requestID st
 			return fail(CodeConflict, "review reopen target changed")
 		}
 		state := sl.ThreadReopens[req.ThreadID]
+		if state.AskFlagID == "" {
+			return nil
+		}
 		if f := d.s.Flags[state.AskFlagID]; f != nil && !f.Closed && !d.closedFlags[f.ID] {
 			d.markClosed(f.ID)
 			d.emit(EvFlagResolved, flagResolved{FlagID: f.ID, Answer: "thread resolved by someone else", Resolution: flagClosedWithoutAnswer})
 		}
+		// Forget the settled ask so later polls stop sending the clear.
+		d.emit(EvReviewThreadReopened, ReviewThreadReopenedRequest{SliceID: req.SliceID, Repo: req.Repo, Number: req.Number, ThreadID: req.ThreadID, Capped: true})
 		return nil
 	})
 }

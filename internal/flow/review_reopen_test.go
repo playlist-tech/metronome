@@ -70,8 +70,45 @@ func TestThreadReopenCapRaisesOneAskAndClears(t *testing.T) {
 			t.Fatal("ask not cleared")
 		}
 	})
+	if got := h.slice(id).ThreadReopens["T1"]; got.Count != 2 || got.AskFlagID != "" {
+		t.Fatalf("settled ask not forgotten: %+v", got)
+	}
+	before := h.eng.LastSeq()
+	if _, err := h.eng.ReviewReopenAskCleared(ctx(), "github", "again", flow.ReviewReopenAskClearedRequest{SliceID: id, Repo: sl.PR.Repo, Number: sl.PR.Number, ThreadID: "T1"}); err != nil {
+		t.Fatal(err)
+	}
+	if h.eng.LastSeq() != before {
+		t.Fatal("a second clear recorded events")
+	}
 	h.eng = h.reload()
-	if got := h.slice(id).ThreadReopens["T1"]; got.Count != 2 || got.AskFlagID != flagID {
+	if got := h.slice(id).ThreadReopens["T1"]; got.Count != 2 || got.AskFlagID != "" {
 		t.Fatalf("replayed state %+v", got)
+	}
+}
+
+func TestSliceViewCopiesThreadReopens(t *testing.T) {
+	h := newHarness(t, nil)
+	h.backlog(1)
+	h.approvedItem("I1", 2)
+	id := h.claim("runner").SliceID
+	h.toReview(id)
+	sl := h.slice(id)
+	reopen := func(thread, comment string) {
+		t.Helper()
+		if _, err := h.eng.ReviewThreadReopened(ctx(), "github", "", flow.ReviewThreadReopenedRequest{SliceID: id, Repo: sl.PR.Repo, Number: sl.PR.Number, ThreadID: thread, CommentID: comment}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reopen("T1", "C1")
+	var view flow.Slice
+	h.eng.View(func(s *flow.State) { view = s.SliceView(id) })
+	reopen("T1", "C2")
+	reopen("T2", "C3")
+	if len(view.ThreadReopens) != 1 || view.ThreadReopens["T1"].Count != 1 {
+		t.Fatalf("a later reopening changed an earlier copy: %+v", view.ThreadReopens)
+	}
+	view.ThreadReopens["T9"] = flow.ThreadReopen{Count: 7}
+	if _, ok := h.slice(id).ThreadReopens["T9"]; ok {
+		t.Fatal("writing the copy changed live state")
 	}
 }

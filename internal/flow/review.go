@@ -119,6 +119,7 @@ type ReviewScope struct {
 	Approvers, Handled, Replies []string
 	Owned, Stored               []string
 	Answered                    []AnsweredThread
+	ThreadReopens               map[string]ThreadReopen
 	Settings                    ReviewSettings
 	Live                        bool
 }
@@ -133,6 +134,7 @@ func (h SliceHistory) ReviewScope() (ReviewScope, bool) {
 	scope.Handled = slices.Clone(scope.Handled)
 	scope.Replies = slices.Clone(scope.Replies)
 	scope.Answered = slices.Clone(scope.Answered)
+	scope.ThreadReopens = maps.Clone(scope.ThreadReopens)
 	scope.Owned = slices.Clone(scope.Owned)
 	scope.Stored = slices.Clone(scope.Stored)
 	scope.Settings = scope.Settings.clone()

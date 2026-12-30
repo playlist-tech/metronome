@@ -223,3 +223,101 @@ func TestPollReopenCapStopsReworkAndAsksTheOwnerOnce(t *testing.T) {
 }
 
 func (test *commandPoll) eng() *flow.Engine { return test.engine }
+
+// atCap drives a slice until thread TP has used its reopenings and the owner ask
+// for one further pushback is open.
+func atCap(t *testing.T) (*commandPoll, string) {
+	t.Helper()
+	poll := resolvedAfterRework(t, flow.PartialReviewSettings{})
+	person := github.Author{Login: "pat", Person: true}
+	for round := 1; round <= flow.DefaultReopenCap; round++ {
+		poll.pushback("CT"+string(rune('0'+round)), person)
+		var seen []string
+		for range 3 {
+			seen = append(seen, pollOnce(t, poll)...)
+			if slices.Contains(seen, "review-rework") {
+				break
+			}
+		}
+		poll.settleAddressed()
+	}
+	poll.pushback("CTX", person)
+	for range 3 {
+		pollOnce(t, poll)
+	}
+	flagID := slice(t, poll.engine).ThreadReopens["TP"].AskFlagID
+	if flagID == "" {
+		t.Fatal("no cap ask")
+	}
+	return poll, flagID
+}
+
+func TestPollUnreadableResolverNeitherRaisesNorClearsTheCapAsk(t *testing.T) {
+	poll, flagID := atCap(t)
+	poll.reviews.activity.Threads[0].ResolvedBy = ""
+	before := poll.engine.LastSeq()
+	for range 3 {
+		pollOnce(t, poll)
+	}
+	if got := slice(t, poll.engine).ThreadReopens["TP"].AskFlagID; got != flagID {
+		t.Fatalf("ask flag %q, want %q", got, flagID)
+	}
+	poll.eng().View(func(s *flow.State) {
+		if f := s.Flags[flagID]; f == nil || f.Closed {
+			t.Fatalf("an unreadable resolver closed the ask: %+v", f)
+		}
+	})
+	if after := poll.engine.LastSeq(); after != before {
+		t.Fatalf("an unreadable resolver recorded events: seq %d to %d", before, after)
+	}
+}
+
+func TestPollClearsTheCapAskOnceWhenSomeoneElseResolves(t *testing.T) {
+	poll, flagID := atCap(t)
+	poll.reviews.activity.Threads[0].ResolvedBy = "lee"
+	pollOnce(t, poll)
+	poll.eng().View(func(s *flow.State) {
+		if !s.Flags[flagID].Closed {
+			t.Fatal("ask not cleared")
+		}
+	})
+	if got := slice(t, poll.engine).ThreadReopens["TP"].AskFlagID; got != "" {
+		t.Fatalf("cleared ask still recorded: %q", got)
+	}
+	before := poll.engine.LastSeq()
+	for range 3 {
+		pollOnce(t, poll)
+	}
+	if after := poll.engine.LastSeq(); after != before {
+		t.Fatalf("the clear was sent again: seq %d to %d", before, after)
+	}
+}
+
+func TestPollFailedUnresolveOnTheLastReopeningStillStartsRework(t *testing.T) {
+	poll := resolvedAfterRework(t, flow.PartialReviewSettings{ReopenCap: new(1)})
+	poll.pushback("CT1", github.Author{Login: "pat", Person: true})
+	poll.reviews.unresolveErr = errors.New("write refused")
+	var recorded, errs []string
+	for range 3 {
+		result, err := poll.poller.Once(t.Context())
+		if err != nil {
+			t.Fatal(result, err)
+		}
+		for _, action := range result.Recorded {
+			recorded = append(recorded, action.Event)
+		}
+		errs = append(errs, result.Errors...)
+	}
+	if got := slice(t, poll.engine).ThreadReopens["TP"]; got.Count != 1 || got.CommentID != "CT1" {
+		t.Fatalf("reopening not recorded: %+v", got)
+	}
+	if !slices.Contains(recorded, "review-rework") {
+		t.Fatalf("the failed write held back rework: %v", recorded)
+	}
+	if !strings.Contains(strings.Join(errs, "\n"), "reopening review thread TP") {
+		t.Fatalf("no poll-health note for the failed write: %v", errs)
+	}
+	if !poll.reviews.activity.Threads[0].Resolved || poll.reviews.unresolutions != 0 {
+		t.Fatal("the write should still be failing")
+	}
+}

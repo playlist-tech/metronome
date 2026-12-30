@@ -284,6 +284,7 @@ func (s *State) SliceView(id string) Slice {
 	sl.PendingReplies = slices.Clone(sl.PendingReplies)
 	sl.RunWindows = slices.Clone(sl.RunWindows)
 	sl.RunnerNotes = slices.Clone(sl.RunnerNotes)
+	sl.ThreadReopens = maps.Clone(sl.ThreadReopens)
 	if sl.CommandTracking != nil {
 		tracking := *sl.CommandTracking
 		tracking.Seen = slices.Clone(tracking.Seen)
