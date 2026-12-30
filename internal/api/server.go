@@ -1064,7 +1064,7 @@ func handler(eng *flow.Engine, health *supervise.Health, branding *brand.Assets,
 		case "branch-update":
 			return eng.BranchUpdateRequested(ctx, c.actor, c.requestID, req.SliceID, req.HeadSHA, req.BaseSHA, req.Attempt)
 		case "checks-rerun":
-			return eng.ChecksRerunForSignatures(ctx, c.actor, c.requestID, req.SliceID, req.HeadSHA, req.FailedAt, req.Signatures)
+			return eng.ChecksRerunForRuns(ctx, c.actor, c.requestID, req.SliceID, req.HeadSHA, req.FailedAt, req.Signatures, req.Runs)
 		case "optional-checks-rerun":
 			return eng.OptionalChecksRerunRequested(ctx, c.actor, c.requestID, flow.OptionalRerunRequest{SliceID: req.SliceID, HeadSHA: req.HeadSHA, FailedAt: req.FailedAt, Checks: req.OptionalChecks, Runs: req.Runs})
 		case "checks-incomplete":
@@ -1072,7 +1072,7 @@ func handler(eng *flow.Engine, health *supervise.Health, branding *brand.Assets,
 		case "checks-complete":
 			return eng.ChecksReportComplete(ctx, c.actor, c.requestID, req.SliceID, req.HeadSHA, req.Reason)
 		case "rework-guard":
-			return eng.ReworkGuard(ctx, c.actor, c.requestID, flow.ReworkGuardRequest{SliceID: req.SliceID, HeadSHA: req.HeadSHA, Kind: req.Reason, Detail: req.Detail, FailedAt: req.FailedAt})
+			return eng.ReworkGuard(ctx, c.actor, c.requestID, flow.ReworkGuardRequest{SliceID: req.SliceID, HeadSHA: req.HeadSHA, Kind: req.Reason, Detail: req.Detail, FailedAt: req.FailedAt, Runs: req.Runs})
 		case "pr-rework":
 			return eng.PRRework(ctx, c.actor, c.requestID, req.SliceID, req.HeadSHA, req.Reason, req.Detail, flow.ReworkOutcome{
 				BaseSHA: req.BaseSHA, Attempt: req.Attempt, Permission: req.Permission, TimedOut: req.TimedOut,

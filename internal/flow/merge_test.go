@@ -44,7 +44,7 @@ func TestBranchUpdateOrdinalsAndSupersededOutcomes(t *testing.T) {
 		wantCode(t, err, flow.CodeConflict)
 	}
 	after := h.slice(id)
-	if *before.BranchUpdate != *after.BranchUpdate || after.Status != flow.SliceApproved || after.BranchUpdates != 3 {
+	if !reflect.DeepEqual(*before.BranchUpdate, *after.BranchUpdate) || after.Status != flow.SliceApproved || after.BranchUpdates != 3 {
 		t.Fatal(after)
 	}
 }
@@ -192,11 +192,11 @@ func TestEmptyBaseBranchUpdateResolution(t *testing.T) {
 			original := h.ok(rework("outcome"))
 			want := *before
 			want.Resolved = true
-			if prior.Resolved || before.Resolved || *h.slice(id).BranchUpdate != want {
+			if prior.Resolved || before.Resolved || !reflect.DeepEqual(*h.slice(id).BranchUpdate, want) {
 				t.Fatal("expected copy-on-write resolution")
 			}
 			h.eng = h.reload()
-			if after := h.slice(id); after.Status != flow.SliceQueued || *after.BranchUpdate != want || after.BranchUpdates != test.outcome.Attempt {
+			if after := h.slice(id); after.Status != flow.SliceQueued || !reflect.DeepEqual(*after.BranchUpdate, want) || after.BranchUpdates != test.outcome.Attempt {
 				t.Fatal(after)
 			}
 			if claimed := h.claimAndApprove(); claimed != id {

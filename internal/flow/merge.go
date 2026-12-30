@@ -352,6 +352,9 @@ type HeadAttempt struct {
 	ReleasedAt time.Time `json:"released_at,omitzero"`
 	// Signatures marks a re-run made because every failing required check matched a repository failure-signature rule.
 	Signatures bool `json:"signatures,omitempty"`
+	// Runs are the GitHub Actions runs the re-run asked GitHub to re-run: the runs that held a failing required check
+	// when it was requested. A record without them was made before they were kept, or re-ran no Actions run.
+	Runs []int64 `json:"runs,omitempty"`
 }
 
 type mergeRequest struct {
@@ -367,6 +370,8 @@ type mergeRequest struct {
 	Failing    *FailingChecks `json:"failing,omitempty"`
 	// RunCap is omitted on requests that do not count base rework runs, so logs written before it replay unchanged.
 	RunCap int `json:"run_cap,omitempty"`
+	// Runs are the Actions runs a required re-run asked GitHub to re-run, omitted when none are known.
+	Runs []int64 `json:"runs,omitempty"`
 }
 
 func (d *decider) mergeHead(sliceID, headSHA string) (*Slice, error) {
@@ -413,13 +418,19 @@ func approvedFailure(sl *Slice) bool {
 }
 
 func (e *Engine) ChecksRerunRequested(ctx context.Context, actor, requestID, sliceID, headSHA string, failedAt time.Time) (Result, error) {
-	return e.ChecksRerunForSignatures(ctx, actor, requestID, sliceID, headSHA, failedAt, nil)
+	return e.ChecksRerunForRuns(ctx, actor, requestID, sliceID, headSHA, failedAt, nil, nil)
 }
 
 // ChecksRerunForSignatures records the one re-run at a head. With signature rules named, every failing required check
 // matched one of the repository's failure-signature rules, so the head is re-run once before approval whatever
 // merge.on_red_before_approval says.
 func (e *Engine) ChecksRerunForSignatures(ctx context.Context, actor, requestID, sliceID, headSHA string, failedAt time.Time, signatures []string) (Result, error) {
+	return e.ChecksRerunForRuns(ctx, actor, requestID, sliceID, headSHA, failedAt, signatures, nil)
+}
+
+// ChecksRerunForRuns is ChecksRerunForSignatures that also records the GitHub Actions runs the re-run asked GitHub to
+// re-run, so a later decision can tell a run that re-run covered from one it never reached.
+func (e *Engine) ChecksRerunForRuns(ctx context.Context, actor, requestID, sliceID, headSHA string, failedAt time.Time, signatures []string, runs []int64) (Result, error) {
 	ctx = e.requirePermission(ctx, "github", Subject{}, "")
 	return e.execute(ctx, actor, requestID, func(d *decider) error {
 		sl, err := d.mergeHead(sliceID, headSHA)
@@ -436,7 +447,7 @@ func (e *Engine) ChecksRerunForSignatures(ctx context.Context, actor, requestID,
 		if sl.BaseRedHeld(headSHA) {
 			return fail(CodeConflict, "required checks at %s are also red on the base branch; a re-run cannot help", headSHA)
 		}
-		request := mergeRequest{SliceID: sliceID, HeadSHA: headSHA, FailedAt: failedAt}
+		request := mergeRequest{SliceID: sliceID, HeadSHA: headSHA, FailedAt: failedAt, Runs: slices.Clone(runs)}
 		if matched {
 			request.Reason, request.Detail = rerunReasonSignature, strings.Join(signatures, ", ")
 		}

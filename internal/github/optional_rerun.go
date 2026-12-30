@@ -21,25 +21,33 @@ type optionalRerunPlan struct {
 	wait    string
 }
 
-// requiredRerunBaselines are the GitHub check-start baselines of this head's required re-runs (the before- or
-// after-approval re-run and the rework loop guard's re-run): the latest check start GitHub reported when each was
-// requested. A required check GitHub reports starting after one was re-run by it. Comparing GitHub times with GitHub
-// times, as the required re-run itself does, keeps the decision independent of the tracker's clock.
-func requiredRerunBaselines(sl flow.Slice, head string) []time.Time {
-	var at []time.Time
+// requiredRerun is one of this head's required re-runs (the before- or after-approval re-run or the rework loop
+// guard's re-run): the latest check start GitHub reported when it was requested, and the GitHub Actions runs it asked
+// GitHub to re-run, which are the runs that held a failing required check then. A required check GitHub reports
+// starting after the baseline was re-run by it only in one of those runs: a run holding only passing required checks
+// is never re-run, however late they started. Comparing GitHub times with GitHub times, as the required re-run itself
+// does, keeps the decision independent of the tracker's clock. A re-run recorded without its runs covers none.
+type requiredRerun struct {
+	baseline time.Time
+	runs     []int64
+}
+
+func requiredReruns(sl flow.Slice, head string) []requiredRerun {
+	var reruns []requiredRerun
 	if attempt := sl.ChecksRerun; attempt != nil && attempt.HeadSHA == head {
-		at = append(at, attempt.FailedAt)
+		reruns = append(reruns, requiredRerun{baseline: attempt.FailedAt, runs: attempt.Runs})
 	}
 	if attempt := sl.ReworkGuard; attempt != nil && attempt.HeadSHA == head && attempt.Guard == flow.ReworkGuardRerun {
-		at = append(at, attempt.FailedAt)
+		reruns = append(reruns, requiredRerun{baseline: attempt.FailedAt, runs: attempt.Runs})
 	}
-	return at
+	return reruns
 }
 
 // planOptionalRerun decides the one re-run of a head's failing optional checks under merge.on_optional_red: rerun.
-// A run that also holds a failing required check is left to the required path, and a run whose required check
-// GitHub reports starting after the check-start baseline one of this head's required re-runs recorded was re-run by
-// it, so no run is requested twice at a head.
+// A run that also holds a failing required check is left to the required path, and a run one of this head's required
+// re-runs asked GitHub to re-run whose required check GitHub reports starting after that re-run's check-start baseline
+// was re-run by it, so no run is requested twice at a head. A run the required re-run never reached gets its own
+// re-run, even when its required checks passed after that baseline.
 func planOptionalRerun(sl flow.Slice, snap *Snapshot) (optionalRerunPlan, bool) {
 	var plan optionalRerunPlan
 	if snap == nil || snap.State != PROpen || snap.Draft || !snap.ChecksRead || !snap.AnyRequired || len(snap.OptionalFailing.Checks) == 0 {
@@ -51,7 +59,7 @@ func planOptionalRerun(sl flow.Slice, snap *Snapshot) (optionalRerunPlan, bool) 
 	if sl.Status != flow.SlicePROpen && sl.Status != flow.SliceInReview && sl.Status != flow.SliceApproved {
 		return plan, false
 	}
-	reruns := requiredRerunBaselines(sl, snap.HeadSHA)
+	reruns := requiredReruns(sl, snap.HeadSHA)
 	if snap.HeadChecks == ChecksFailure && len(reruns) == 0 {
 		plan.wait = "waiting for the required checks' re-run or rework decision"
 		return plan, true
@@ -65,7 +73,9 @@ func planOptionalRerun(sl flow.Slice, snap *Snapshot) (optionalRerunPlan, bool) 
 			return true
 		}
 		started, ok := snap.OptionalFailing.RequiredStarts[run]
-		return ok && slices.ContainsFunc(reruns, func(at time.Time) bool { return started.After(at) })
+		return ok && slices.ContainsFunc(reruns, func(rerun requiredRerun) bool {
+			return slices.Contains(rerun.runs, run) && started.After(rerun.baseline)
+		})
 	}
 	var names []string
 	for _, check := range snap.OptionalFailing.Checks {

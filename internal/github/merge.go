@@ -544,6 +544,9 @@ func (p Poller) mergeEffects(ctx context.Context, sl flow.Slice, snap *Snapshot,
 		}
 	}
 	action := Action{Event: event, RequestID: prefix + kind + ":" + snap.HeadSHA, Request: base}
+	if kind == "rerun" {
+		action.Request.Runs = snap.RerunScope.Runs
+	}
 	if kind == "update" {
 		action.Request.BaseSHA, action.Request.Attempt = step.Base, step.Attempt
 		action.RequestID += updateAttemptSuffix(step.Base, step.Attempt)
