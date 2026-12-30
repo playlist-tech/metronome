@@ -957,6 +957,10 @@ func (s *State) sliceHistory(sl *Slice, recorded *ReviewSettings) SliceHistory {
 		}
 		if recorded != nil {
 			scope.Settings = recorded.clone()
+			if scope.Settings.ReopenCap == 0 {
+				// A snapshot recorded before the cap existed decodes it as zero, which would read as uncapped.
+				scope.Settings.ReopenCap = DefaultReopenCap
+			}
 			if scope.Settings.TrustedBots == nil {
 				scope.Settings.TrustedBots = []string{}
 			}

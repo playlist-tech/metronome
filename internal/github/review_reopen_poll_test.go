@@ -321,3 +321,41 @@ func TestPollFailedUnresolveOnTheLastReopeningStillStartsRework(t *testing.T) {
 		t.Fatal("the write should still be failing")
 	}
 }
+
+func TestPollRaisesANewCapAskWhenTheThreadIsReopenedPastTheCapAfterAClear(t *testing.T) {
+	poll, first := atCap(t)
+	poll.reviews.activity.Threads[0].ResolvedBy = "lee"
+	pollOnce(t, poll)
+	if got := slice(t, poll.engine).ThreadReopens["TP"].AskFlagID; got != "" {
+		t.Fatalf("cleared ask still recorded: %q", got)
+	}
+	// Metronome answers and resolves the thread again, and the reviewer disputes it once more.
+	thread := &poll.reviews.activity.Threads[0]
+	poll.clock = poll.clock.Add(time.Minute)
+	thread.Comments = append(thread.Comments, github.Comment{ID: "CR", Author: github.Author{Login: "example", Bot: true}, Body: "Added.\n<!-- metronome:reply r9 CTX -->", URL: "https://example.com/CR", CreatedAt: poll.clock})
+	thread.Resolved, thread.ResolvedBy = true, poll.reviews.activity.Viewer
+	poll.pushback("CTY", github.Author{Login: "pat", Person: true})
+	for range 3 {
+		if events := pollOnce(t, poll); slices.Contains(events, "review-rework") {
+			t.Fatalf("rework started past the cap: %v", events)
+		}
+	}
+	second := slice(t, poll.engine).ThreadReopens["TP"].AskFlagID
+	if second == "" || second == first {
+		t.Fatalf("no new cap ask after the first was cleared: first %q, now %q", first, second)
+	}
+	open := 0
+	poll.eng().View(func(s *flow.State) {
+		for _, f := range s.Flags {
+			if f.Ask == flow.AskDecide && !f.Closed && strings.Contains(f.Question, "Review thread TP") {
+				open++
+			}
+		}
+		if !s.Flags[first].Closed {
+			t.Fatal("the first ask was not closed")
+		}
+	})
+	if open != 1 {
+		t.Fatalf("%d open cap asks, want 1", open)
+	}
+}

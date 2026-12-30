@@ -2011,6 +2011,9 @@ func TestWorkstreamReopenCapCLI(t *testing.T) {
 	if text := env.OK("operator", "workstream", "list"); !strings.Contains(text, "reopen-cap:5") {
 		t.Fatal(text)
 	}
+	if text := env.OK("operator", "workstream", "show", "default"); !strings.Contains(text, "Reopen cap: 5 ("+flow.SettingSourceWorkstream+")\n") {
+		t.Fatal(text)
+	}
 	for _, bad := range []string{"0", "21"} {
 		if out, code := env.Run("operator", "workstream", "set", "default", "--reopen-cap", bad); code == 0 {
 			t.Fatalf("reopen-cap %s accepted: %s", bad, out)
@@ -2018,6 +2021,9 @@ func TestWorkstreamReopenCapCLI(t *testing.T) {
 	}
 	env.OK("operator", "workstream", "set", "default", "--inherit", "review.reopen_cap")
 	if text := env.OK("operator", "workstream", "list"); !strings.Contains(text, "reopen-cap:2") {
+		t.Fatal(text)
+	}
+	if text := env.OK("operator", "workstream", "show", "default"); !strings.Contains(text, "Reopen cap: 2 ("+flow.SettingSourceBuiltIn+")\n") {
 		t.Fatal(text)
 	}
 }
