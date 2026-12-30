@@ -2448,6 +2448,7 @@ readiness and does not refuse Metronome's merge, until a later comment counts ag
 later comment counts when it is trusted feedback under the usual rules; for readiness and the merge gate,
 any later comment other than Metronome's own reply counts.
 A thread the poller itself resolved after its reply (GitHub reports `resolvedBy` as the poller's viewer login,
+which for a poller running as an app matches with or without the `[bot]` suffix however GitHub types the actor,
 and the thread holds a Metronome reply) is treated the same way: the thread reopens when a later comment
 counts against it, so a trusted reviewer's pushback is acted on instead of ignored. The poller unresolves the
 thread on GitHub and records the forward-only `review_thread_reopened` event naming the thread and the

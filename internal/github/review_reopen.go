@@ -46,9 +46,12 @@ func resolverIsViewer(thread Thread, viewer string) bool {
 	if thread.ResolvedBy == "" || viewer == "" {
 		return false
 	}
-	// Only an actor GitHub reports as a Bot, or one whose login says so when no type was
-	// reported, can be a bot viewer. A person whose login equals the app slug is not it.
-	bot := thread.ResolverType == "Bot" || (thread.ResolverType == "" && strings.HasSuffix(strings.ToLower(thread.ResolvedBy), "[bot]"))
+	// GitHub may report an app resolver as a User, or with no type, under its plain slug
+	// while viewer{login} carries the [bot] suffix. So the match keys on a bot identity:
+	// when the poller itself is an app (its viewer login ends in [bot]), or the resolver is
+	// reported or named as a bot, logins compare with the [bot] suffix stripped. Otherwise
+	// the viewer is a person and only that exact login is the poller.
+	bot := strings.HasSuffix(strings.ToLower(viewer), "[bot]") || thread.ResolverType == "Bot" || strings.HasSuffix(strings.ToLower(thread.ResolvedBy), "[bot]")
 	return isViewer(Author{Login: thread.ResolvedBy, Bot: bot}, viewer)
 }
 
