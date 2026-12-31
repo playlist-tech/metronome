@@ -162,6 +162,42 @@ func TestLiveReviewEntriesHonorTheReopenCap(t *testing.T) {
 	}
 }
 
+func TestLiveReviewEntriesSkipTheItemOwnersCommentOnAResolvedThread(t *testing.T) {
+	at := time.Date(2026, 12, 2, 9, 0, 0, 0, time.UTC)
+	read := func(mode string, later Author) []string {
+		t.Helper()
+		thread := Thread{ID: "T1", Resolved: true, ResolvedBy: "example[bot]", Comments: []Comment{
+			{ID: "C1", Author: Author{Login: "sam", Person: true}, Body: "Please add a test", CreatedAt: at.Add(-30 * time.Minute)},
+			{ID: "C2", Author: Author{Login: "example[bot]", Bot: true}, Body: "Added.\n" + replyMarker + " r1 C1 -->", CreatedAt: at.Add(-20 * time.Minute)},
+			{ID: "C3", Author: later, Body: "Looks fine to me", CreatedAt: at.Add(-10 * time.Minute)},
+		}}
+		activity := &Activity{Viewer: "example[bot]", HeadSHA: "head", Visibility: "PRIVATE", Author: Author{Login: "pat"}, Threads: []Thread{thread}}
+		scope := flow.ReviewScope{Repo: "acme/app", Number: 7, HeadSHA: "head", SliceID: "I1.1", FirstSeenAt: at.Add(-time.Hour), Cutoff: at, Settings: resolvedReplies(mode), Live: true, ItemOwner: "olive"}
+		entries, err := (LiveReviews{Source: capSource{activity}}).LiveReviewEntries(context.Background(), scope)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var ids []string
+		for _, entry := range entries {
+			ids = append(ids, entry.ID)
+		}
+		return ids
+	}
+	for _, mode := range []string{flow.ResolvedRepliesPoller, flow.ResolvedRepliesAny} {
+		if got := read(mode, Author{Login: "olive", Person: true}); len(got) != 0 {
+			t.Fatalf("under %s the item owner's comment reopened the thread on the live path: %v", mode, got)
+		}
+		if got := read(mode, Author{Login: "sam", Person: true}); !slices.Equal(got, []string{"T1"}) {
+			t.Fatalf("under %s a trusted reviewer's pushback gave %v, want T1", mode, got)
+		}
+	}
+	for _, login := range []string{"olive", "sam"} {
+		if got := read(flow.ResolvedRepliesIgnore, Author{Login: login, Person: true}); len(got) != 0 {
+			t.Fatalf("under ignore %s's comment on a resolved thread gave live entries %v", login, got)
+		}
+	}
+}
+
 func TestResolverIsViewerKeysOnTheResolversIdentity(t *testing.T) {
 	thread := func(login, kind string) Thread { return Thread{Resolved: true, ResolvedBy: login, ResolverType: kind} }
 	for name, tc := range map[string]struct {

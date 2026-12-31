@@ -884,7 +884,7 @@ func collectReviewEntries(sl flow.Slice, settings flow.ReviewSettings, activity 
 	verdicts := scope.verdicts
 	if verdicts == nil {
 		var err error
-		if verdicts, err = verdictFeedbacks(activity, settings, sl, scope.head, canWrite); err != nil {
+		if verdicts, err = verdictFeedbacks(activity, settings, sl, scope.owner, scope.head, canWrite); err != nil {
 			return nil, bareCommand, err
 		}
 	}

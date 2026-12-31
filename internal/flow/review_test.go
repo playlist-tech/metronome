@@ -189,7 +189,7 @@ func TestLegacyLiveClaimSettingsReplay(t *testing.T) {
 	h.ok(h.eng.ReviewReworkWith(ctx(), "github", "", sl.ID, head, "comments", "rev", first, flow.ReviewOverflow{Omitted: 1}))
 	settings := flow.DefaultReviewSettings()
 	settings.TrustedBots = bots
-	want := flow.ReviewScope{RunWindows: append(h.slice(sl.ID).RunWindows, flow.RunWindow{RunID: "R99", Start: cutoff}), Repo: sl.PR.Repo, Number: sl.PR.Number, HeadSHA: head, SliceID: sl.ID, FirstSeenAt: sl.PR.FirstSeenAt, Cutoff: cutoff, Approvers: sl.Approvers, Handled: []string{"handled"}, Replies: []string{"posted-reply"}, Owned: []string{"A", "A"}, Stored: []string{"stored"}, Settings: settings, Live: true}
+	want := flow.ReviewScope{RunWindows: append(h.slice(sl.ID).RunWindows, flow.RunWindow{RunID: "R99", Start: cutoff}), Repo: sl.PR.Repo, Number: sl.PR.Number, HeadSHA: head, SliceID: sl.ID, FirstSeenAt: sl.PR.FirstSeenAt, Cutoff: cutoff, Approvers: sl.Approvers, Handled: []string{"handled"}, Replies: []string{"posted-reply"}, Owned: []string{"A", "A"}, Stored: []string{"stored"}, ItemOwner: "pat", Settings: settings, Live: true}
 	legacy := flow.Event{ID: "legacy-live/0", Type: flow.EvSliceClaimed, Actor: "example", At: cutoff, Data: json.RawMessage(`{"run_id":"R99","slice_id":"I1.1","runner_id":"example","lease_until":"2026-11-27T00:00:00Z","takes_execute":true,"takes_review":false}`)}
 	if _, err := h.store.Append(ctx(), []flow.Event{legacy}); err != nil {
 		t.Fatal(err)

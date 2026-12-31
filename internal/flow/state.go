@@ -956,6 +956,9 @@ func (s *State) sliceHistory(sl *Slice, recorded *ReviewSettings) SliceHistory {
 			Handled: slices.Clone(sl.ReviewHandled), Replies: slices.Clone(sl.ReviewReplies), Answered: slices.Clone(sl.ReviewAnswered), ThreadReopens: maps.Clone(sl.ThreadReopens), Live: true,
 			Settings: s.liveReviewSettings(sl),
 		}
+		if it := s.Items[sl.ItemID]; it != nil {
+			scope.ItemOwner = it.Owner
+		}
 		if recorded != nil {
 			scope.Settings = recorded.clone()
 			if scope.Settings.ReopenCap == 0 {

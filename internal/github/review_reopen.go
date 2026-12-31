@@ -46,8 +46,16 @@ func resolverIsViewer(thread Thread, viewer string) bool {
 	if thread.ResolvedBy == "" || viewer == "" {
 		return false
 	}
-	// No live query on an app-resolved thread has confirmed the shape below; slugResolver
-	// surfaces the one ambiguous shape in poll health rather than guessing either way.
+	// Unverified live shape: no query against live GitHub has confirmed which shape
+	// resolvedBy takes when the app itself resolves a thread (Bot with the bare slug, User
+	// with "slug[bot]", User with the bare slug, or null). Before relying on
+	// review.resolved_replies poller or any in a GitHub App deployment, an operator must
+	// resolve a thread as the app on a test PR, query resolvedBy{login __typename}, and
+	// confirm it matches a shape accepted below (docs/operations.md, review_thread_reopened).
+	// Until then this fails closed: a null resolver or a User-typed bare slug is not the
+	// poller, so under poller no app-resolved thread reopens (any does not consult the
+	// resolver), and slugResolver names the bare-slug shape in poll health as the signal
+	// rather than guessing either way.
 	// GitHub's GraphQL schema types PullRequestReviewThread.resolvedBy as User (nullable), the
 	// same type as viewer, so an app poller's own resolution is expected back User-typed with
 	// the viewer's login ("slug[bot]"); that matches below by exact login or by the [bot]

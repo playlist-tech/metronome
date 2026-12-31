@@ -30,7 +30,7 @@ func verdictThread(id, path string, line int, resolved bool, body string) Thread
 
 func mustVerdictFeedbacks(t *testing.T, activity *Activity, settings flow.ReviewSettings, sl flow.Slice) map[string]verdictFeedback {
 	t.Helper()
-	feedback, err := verdictFeedbacks(activity, settings, sl, verdictHead, func(string) (bool, error) { return true, nil })
+	feedback, err := verdictFeedbacks(activity, settings, sl, "", verdictHead, func(string) (bool, error) { return true, nil })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -220,7 +220,7 @@ func TestVerdictBlockerIsNotCoveredByUntrustedThread(t *testing.T) {
 			test.thread.Comments[0].Author = Author{Login: "mallory", Person: true}
 			activity.Threads = []Thread{test.thread}
 			canWrite := func(login string) (bool, error) { return login != "mallory", nil }
-			feedback, err := verdictFeedbacks(activity, settings, sl, verdictHead, canWrite)
+			feedback, err := verdictFeedbacks(activity, settings, sl, "", verdictHead, canWrite)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -233,7 +233,7 @@ func TestVerdictBlockerIsNotCoveredByUntrustedThread(t *testing.T) {
 			}
 			test.thread.Comments = append(test.thread.Comments, Comment{ID: "T1-c2", Body: "agreed", Author: Author{Login: "pat", Person: true}, CreatedAt: statusStart.Add(7 * time.Minute)})
 			activity.Threads = []Thread{test.thread}
-			if feedback, err = verdictFeedbacks(activity, settings, sl, verdictHead, canWrite); err != nil || len(feedback) != 0 {
+			if feedback, err = verdictFeedbacks(activity, settings, sl, "", verdictHead, canWrite); err != nil || len(feedback) != 0 {
 				t.Fatal("a thread with a trusted comment must cover the blocker", feedback, err)
 			}
 		})
@@ -244,7 +244,7 @@ func TestVerdictCoverageSurfacesTrustErrors(t *testing.T) {
 	sl, settings, _, activity, _ := verdictFixture(verdictBody("- [MEDIUM] `internal/a.go:12` Missing nil check"), verdictHead)
 	activity.Visibility = "PUBLIC"
 	activity.Threads = []Thread{verdictThread("T1", "internal/a.go", 12, false, "different wording")}
-	if _, err := verdictFeedbacks(activity, settings, sl, verdictHead, func(string) (bool, error) { return false, errors.New("permission lookup failed") }); err == nil {
+	if _, err := verdictFeedbacks(activity, settings, sl, "", verdictHead, func(string) (bool, error) { return false, errors.New("permission lookup failed") }); err == nil {
 		t.Fatal("a trust lookup error must not be swallowed")
 	}
 }
@@ -545,5 +545,54 @@ func TestVerdictLowBlockerTextCannotBreakStatusLink(t *testing.T) {
 	want := "- [LOW verdict blocker (x\\]\\(https://evil.example\\) @\u200bsomeone \\!\\[img\\]\\(https://evil.example/i.png\\) \\[y\\] \\\\)](https://example.com/r1): "
 	if !strings.HasPrefix(line, want) || strings.Contains(status, "@someone") {
 		t.Fatalf("%q\n%s", line, status)
+	}
+}
+
+func TestVerdictBlockerOnAReopenEligibleResolvedThreadUsesThreadPushback(t *testing.T) {
+	sam, olive := Author{Login: "sam", Person: true}, Author{Login: "olive", Person: true}
+	for _, test := range []struct {
+		name    string
+		mode    string
+		later   Author
+		reopens map[string]flow.ThreadReopen
+		// verdict reports whether the verdict blocker stays unmatched and starts rework itself.
+		verdict bool
+	}{
+		{name: "ignore: a resolved thread is settled", mode: flow.ResolvedRepliesIgnore, later: olive, verdict: true},
+		{name: "ignore: reviewer pushback leaves it settled", mode: flow.ResolvedRepliesIgnore, later: sam, verdict: true},
+		{name: "poller: the item owner's comment answers the thread", mode: flow.ResolvedRepliesPoller, later: olive, verdict: true},
+		{name: "poller: capped pushback leaves the thread settled", mode: flow.ResolvedRepliesPoller, later: sam, reopens: map[string]flow.ThreadReopen{"T1": {Count: 2, CommentID: "C0"}}, verdict: true},
+		{name: "poller: trusted pushback reopens the thread, which covers the blocker", mode: flow.ResolvedRepliesPoller, later: sam},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			sl, settings, snap, activity, now := verdictFixture(verdictBody("- [HIGH] `internal/a.go:12` Missing nil check"), verdictHead)
+			settings.ResolvedReplies = test.mode
+			sl.ThreadReopens = test.reopens
+			thread := verdictThread("T1", "internal/a.go", 12, true, "Missing nil check")
+			thread.Comments[0].Author = sam
+			thread.ResolvedBy, thread.ResolverType = "example[bot]", "Bot"
+			thread.Comments = append(thread.Comments,
+				Comment{ID: "T1-r", Body: "Addressed in `abc1234` by run R2.\n\n" + replyMarker + " R2 T1 -->", Author: Author{Login: "example[bot]", Bot: true}, CreatedAt: statusStart.Add(6*time.Minute + 30*time.Second)},
+				Comment{ID: "T1-l", Body: "Still missing", Author: test.later, CreatedAt: statusStart.Add(7 * time.Minute)})
+			activity.Threads = []Thread{thread}
+			canWrite := func(string) (bool, error) { return true, nil }
+			feedback, err := verdictFeedbacks(activity, settings, sl, "olive", verdictHead, canWrite)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, found := feedback["R1"]; found != test.verdict {
+				t.Fatalf("verdict blocker unmatched %v, want %v", found, test.verdict)
+			}
+			action, _, _, err := reviewTrigger(sl, settings, activity, snap, now.Add(time.Hour), canWrite, "olive", approvalCover{})
+			if err != nil || action == nil || action.Event != "review-rework" {
+				t.Fatal("no rework started: the verdict blocker was dropped", action, err)
+			}
+			if acted := slicesContainsID(action.Request.Comments, "R1"); acted != test.verdict {
+				t.Fatalf("verdict in rework %v, want %v: %+v", acted, test.verdict, action.Request.Comments)
+			}
+			if thread := slicesContainsID(action.Request.Comments, "T1"); thread == test.verdict {
+				t.Fatalf("thread in rework %v, want %v: %+v", thread, !test.verdict, action.Request.Comments)
+			}
+		})
 	}
 }

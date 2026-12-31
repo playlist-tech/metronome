@@ -30,7 +30,7 @@ func (l LiveReviews) LiveReviewEntries(ctx context.Context, scope flow.ReviewSco
 	}
 	canWrite := CachedReviewPermission(ctx, l.Source, scope.Repo, map[string]bool{})
 	entries, _, err := collectReviewEntries(sl, scope.Settings, activity, canWrite, reviewEntryScope{
-		owned: owned, head: scope.HeadSHA, cutoff: scope.Cutoff,
+		owned: owned, head: scope.HeadSHA, cutoff: scope.Cutoff, owner: scope.ItemOwner,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("check GitHub review permissions: %w", err)

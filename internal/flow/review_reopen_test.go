@@ -1,6 +1,7 @@
 package flow_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/jystringfellow/metronome/internal/flow"
@@ -154,5 +155,35 @@ func TestSliceViewCopiesThreadReopens(t *testing.T) {
 	view.ThreadReopens["T9"] = flow.ThreadReopen{Count: 7}
 	if _, ok := h.slice(id).ThreadReopens["T9"]; ok {
 		t.Fatal("writing the copy changed live state")
+	}
+}
+
+func TestThreadReopenCapAskNamesTheResolverOnlyUnderPoller(t *testing.T) {
+	for mode, metronome := range map[string]bool{flow.ResolvedRepliesPoller: true, flow.ResolvedRepliesAny: false} {
+		h := newHarness(t, func(cfg *flow.Config) { cfg.WorkstreamDefaults.Review.ResolvedReplies = new(mode) })
+		h.backlog(1)
+		h.approvedItem("I1", 2)
+		id := h.claim("runner").SliceID
+		h.toReview(id)
+		sl := h.slice(id)
+		reopen := func(comment string, capped bool) {
+			t.Helper()
+			if _, err := h.eng.ReviewThreadReopened(ctx(), "github", "", flow.ReviewThreadReopenedRequest{SliceID: id, Repo: sl.PR.Repo, Number: sl.PR.Number, ThreadID: "T1", CommentID: comment, Capped: capped}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		reopen("C1", false)
+		reopen("C2", false)
+		reopen("C3", true)
+		flagID := h.slice(id).ThreadReopens["T1"].AskFlagID
+		h.eng.View(func(s *flow.State) {
+			question := s.Flags[flagID].Question
+			if got := strings.Contains(question, "Metronome resolved it"); got != metronome {
+				t.Fatalf("under %s the cap ask claims Metronome resolved the thread = %v: %q", mode, got, question)
+			}
+			if !strings.Contains(question, "was reopened 2 times") || !strings.Contains(question, "will not start more rework") {
+				t.Fatalf("under %s the cap ask lost its wording: %q", mode, question)
+			}
+		})
 	}
 }

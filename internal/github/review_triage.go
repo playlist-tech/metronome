@@ -107,7 +107,7 @@ func assessFeedback(sl flow.Slice, settings flow.ReviewSettings, owner string, s
 			}
 		}
 	}
-	verdicts, err := verdictFeedbacks(read.Activity, settings, sl, snap.HeadSHA, canWrite)
+	verdicts, err := verdictFeedbacks(read.Activity, settings, sl, owner, snap.HeadSHA, canWrite)
 	if err != nil {
 		return result, err
 	}

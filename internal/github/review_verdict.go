@@ -231,7 +231,10 @@ func answeredSince(thread Thread, activity *Activity, sl flow.Slice, since time.
 	})
 }
 
-func verdictFeedbacks(activity *Activity, settings flow.ReviewSettings, sl flow.Slice, head string, canWrite func(string) (bool, error)) (map[string]verdictFeedback, error) {
+// owner is the item owner: a thread's settled state is decided with the same later-comment rules
+// as review entry (threadPushback and the reopen cap), so a verdict blocker is never dropped on a
+// thread review entry treats as settled.
+func verdictFeedbacks(activity *Activity, settings flow.ReviewSettings, sl flow.Slice, owner, head string, canWrite func(string) (bool, error)) (map[string]verdictFeedback, error) {
 	result := map[string]verdictFeedback{}
 	if activity == nil || head == "" {
 		return result, nil
@@ -264,12 +267,17 @@ func verdictFeedbacks(activity *Activity, settings flow.ReviewSettings, sl flow.
 	settled := map[string]bool{}
 	for _, thread := range threads {
 		answered, err := answeredOpen(thread, sl.ReviewAnswered, settings, activity.Viewer, func(comment Comment) (bool, error) {
+			if thread.Resolved {
+				// Same later-comment rule as collectReviewEntries: only pushback that would reopen
+				// the thread on GitHub unsettles a reopen-eligible resolved thread.
+				return threadPushback(comment, settings, sl, owner, activity, canWrite)
+			}
 			return Counted(comment, settings, sl, activity, canWrite)
 		})
 		if err != nil {
 			return nil, err
 		}
-		settled[thread.ID] = settledResolved(thread, settings, activity.Viewer) || answered
+		settled[thread.ID] = settledResolved(thread, settings, activity.Viewer) || answered || reopenCapped(sl, settings, thread, activity.Viewer)
 	}
 	for _, review := range latest {
 		// A no-code-change answer posted after the verdict resolves the thread without moving

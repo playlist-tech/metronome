@@ -34,8 +34,15 @@ type ReviewReopenAskClearedRequest struct {
 	ThreadID string `json:"thread_id"`
 }
 
-func reopenPrompt(req ReviewThreadReopenedRequest) string {
-	return fmt.Sprintf("Review thread %s on %s#%d was reopened %d times after Metronome resolved it and the reviewer still disagrees, so Metronome will not start more rework for it. Decide how to settle the thread: fix it by hand, reply, or resolve it on GitHub.", req.ThreadID, req.Repo, req.Number, req.Count)
+// reopenPrompt is the owner's cap ask. Under review.resolved_replies poller only a thread the
+// poller resolved can reopen, so the ask says Metronome resolved it; under any the thread may
+// have been resolved by a person or a reviewer bot, so the ask does not name a resolver.
+func reopenPrompt(req ReviewThreadReopenedRequest, mode string) string {
+	resolved := "after it was resolved"
+	if mode == ResolvedRepliesPoller {
+		resolved = "after Metronome resolved it"
+	}
+	return fmt.Sprintf("Review thread %s on %s#%d was reopened %d times %s and the reviewer still disagrees, so Metronome will not start more rework for it. Decide how to settle the thread: fix it by hand, reply, or resolve it on GitHub.", req.ThreadID, req.Repo, req.Number, req.Count, resolved)
 }
 
 func (e *Engine) ReviewThreadReopened(ctx context.Context, actor, requestID string, req ReviewThreadReopenedRequest) (Result, error) {
@@ -84,7 +91,7 @@ func (e *Engine) ReviewThreadReopened(ctx context.Context, actor, requestID stri
 			d.note("%s: no reopen owner configured; routing review decision to poller actor %s", sl.ID, owner)
 		}
 		req.Count = state.Count
-		req.FlagID = d.raiseFlagUntil(Subject{Kind: SubjectSlice, ID: sl.ID}, AskDecide, owner, reopenPrompt(req), time.Time{})
+		req.FlagID = d.raiseFlagUntil(Subject{Kind: SubjectSlice, ID: sl.ID}, AskDecide, owner, reopenPrompt(req, d.s.Workstreams[sl.Workstream].ReviewSettings().ResolvedRepliesMode()), time.Time{})
 		d.emit(EvReviewThreadReopened, req)
 		return nil
 	})

@@ -120,8 +120,10 @@ type ReviewScope struct {
 	Owned, Stored               []string
 	Answered                    []AnsweredThread
 	ThreadReopens               map[string]ThreadReopen
-	Settings                    ReviewSettings
-	Live                        bool
+	// ItemOwner is the slice's item owner, whose comments answer a resolved thread rather than reopen it.
+	ItemOwner string
+	Settings  ReviewSettings
+	Live      bool
 }
 
 func (h SliceHistory) ReviewScope() (ReviewScope, bool) {
