@@ -248,7 +248,9 @@ func (p Poller) reopenThreads(ctx context.Context, sl flow.Slice, snap *Snapshot
 		var out flow.Result
 		if state.CommentID != comment.ID && state.Count >= settings.ReopenCap {
 			req.Capped = true
-			if state.AskFlagID == "" {
+			// A pushback an earlier ask already covered is not sent again once that ask
+			// is answered; a later, different pushback still asks.
+			if state.AskFlagID == "" && state.AskCommentID != comment.ID {
 				// The pushback comment is part of the request ID so a later ask on this
 				// thread, after an earlier one was cleared, is not dropped as a replay.
 				if err := p.trackerPost(ctx, "/v1/github/review-thread-reopened", fmt.Sprintf("github:%s:reopen-cap:%s:%s", sl.ID, thread.ID, comment.ID), req, &out, res); err != nil {

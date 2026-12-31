@@ -2,6 +2,7 @@ package github_test
 
 import (
 	"errors"
+	"net/http"
 	"slices"
 	"strings"
 	"testing"
@@ -476,5 +477,44 @@ func TestPollApprovedSliceAtTheCapAsksTheOwner(t *testing.T) {
 	})
 	if poll.reviews.unresolutions != 1 || !poll.reviews.activity.Threads[0].Resolved {
 		t.Fatalf("a capped thread was reopened on GitHub: %d", poll.reviews.unresolutions)
+	}
+}
+
+func TestPollAnsweredCapAskIsNotSentAgainForTheSamePushback(t *testing.T) {
+	poll, first := atCap(t)
+	var owner string
+	poll.eng().View(func(s *flow.State) { owner = s.Flags[first].Owner })
+	if _, err := poll.engine.ResolveFlag(t.Context(), owner, "", first, "leave it as is"); err != nil {
+		t.Fatal(err)
+	}
+	if got := slice(t, poll.engine).ThreadReopens["TP"]; got.AskFlagID != "" || got.AskCommentID != "CTX" {
+		t.Fatalf("answered ask state %+v, want the ask cleared and CTX remembered", got)
+	}
+	posts := 0
+	poll.before = func(request *http.Request) {
+		if request.URL.Path == "/v1/github/review-thread-reopened" {
+			posts++
+		}
+	}
+	for range 3 {
+		pollOnce(t, poll)
+	}
+	if posts != 0 {
+		t.Fatalf("the answered cap ask for CTX was sent %d more times", posts)
+	}
+	if got := slice(t, poll.engine).ThreadReopens["TP"].AskFlagID; got != "" {
+		t.Fatalf("a new ask was raised for the already covered pushback: %q", got)
+	}
+	// Metronome answers the thread again and the reviewer disputes it once more: that is a new ask.
+	thread := &poll.reviews.activity.Threads[0]
+	poll.clock = poll.clock.Add(time.Minute)
+	thread.Comments = append(thread.Comments, github.Comment{ID: "CR", Author: github.Author{Login: "example", Bot: true}, Body: "Kept as is.\n<!-- metronome:reply r9 CTX -->", URL: "https://example.com/CR", CreatedAt: poll.clock})
+	poll.pushback("CTY", github.Author{Login: "sam", Person: true})
+	for range 3 {
+		pollOnce(t, poll)
+	}
+	got := slice(t, poll.engine).ThreadReopens["TP"]
+	if got.AskFlagID == "" || got.AskFlagID == first || got.AskCommentID != "CTY" {
+		t.Fatalf("a new pushback raised no fresh ask: %+v", got)
 	}
 }

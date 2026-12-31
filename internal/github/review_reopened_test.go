@@ -153,3 +153,38 @@ func TestReopeningReplyBeforeTriggerFloorIsCarried(t *testing.T) {
 		t.Fatalf("settled = %+v, %v; want the review entry held", got, err)
 	}
 }
+
+// A later comment by the item owner or the PR author on a reopen-eligible resolved thread is not
+// pushback for the poller, so the status comment must leave the thread answered as well.
+func TestStatusTreatsOwnerAndAuthorCommentOnResolvedThreadLikeThePoller(t *testing.T) {
+	opener := reopenedComment("C1", "sam", false, "This drops the error", 0)
+	reply := reopenedComment("C2", "example", true, "Fixed in the latest push\n\n<!-- metronome:reply r1 C1 -->", 1)
+	for name, tc := range map[string]struct {
+		later   Comment
+		cleared bool
+	}{
+		"item owner": {later: reopenedComment("C3", "lee", false, "Looks good to me", 2), cleared: true},
+		"PR author":  {later: reopenedComment("C3", "pat", false, "Thanks", 2), cleared: true},
+		"reviewer":   {later: reopenedComment("C3", "sam", false, "Not fixed", 2), cleared: false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			sl, settings, snap, read := reopenedFixture(opener, reply, tc.later)
+			settings.ResolvedReplies = flow.ResolvedRepliesAny
+			thread := &read.Activity.Threads[0]
+			thread.Resolved, thread.ResolvedBy = true, "rev"
+			canWrite := func(string) (bool, error) { return true, nil }
+			pushback, err := reopenPushback(*thread, sl, settings, "lee", read.Activity, canWrite)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := pushback == nil; got != tc.cleared {
+				t.Fatalf("poller pushback = %+v; want none: %v", pushback, tc.cleared)
+			}
+			now := reopenedStart.Add(time.Hour)
+			body := reopenedStatus(t, sl, settings, snap, read, now)
+			if got := body == clearedReviewStatus+"\n\n"+statusMarker; got != tc.cleared {
+				t.Fatalf("status cleared = %v, want %v:\n%s", got, tc.cleared, body)
+			}
+		})
+	}
+}

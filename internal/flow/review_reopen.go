@@ -14,6 +14,9 @@ type ThreadReopen struct {
 	Count     int    `json:"count"`
 	CommentID string `json:"comment_id,omitempty"`
 	AskFlagID string `json:"ask_flag_id,omitempty"`
+	// AskCommentID is the pushback the latest cap ask covered. It outlives the ask, so the
+	// same pushback does not raise the ask again once the owner has answered it.
+	AskCommentID string `json:"ask_comment_id,omitempty"`
 }
 
 type ReviewThreadReopenedRequest struct {
@@ -72,7 +75,7 @@ func (e *Engine) ReviewThreadReopened(ctx context.Context, actor, requestID stri
 		if state.Count < limit {
 			return fail(CodeConflict, "thread %s has not reached the reopen cap", req.ThreadID)
 		}
-		if state.AskFlagID != "" {
+		if state.AskFlagID != "" || state.AskCommentID == req.CommentID {
 			return nil
 		}
 		owner := d.s.Items[sl.ItemID].Owner
@@ -145,6 +148,9 @@ func (s *State) applyThreadReopened(e Event) error {
 	state := sl.ThreadReopens[req.ThreadID]
 	if req.Capped {
 		state.AskFlagID = req.FlagID
+		if req.CommentID != "" {
+			state.AskCommentID = req.CommentID
+		}
 	} else {
 		state.Count, state.CommentID = req.Count, req.CommentID
 	}

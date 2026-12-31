@@ -187,3 +187,44 @@ func TestThreadReopenCapAskNamesTheResolverOnlyUnderPoller(t *testing.T) {
 		})
 	}
 }
+
+func TestThreadReopenAnsweredCapAskIsNotRaisedAgainForTheSamePushback(t *testing.T) {
+	h := newHarness(t, nil)
+	h.backlog(1)
+	h.approvedItem("I1", 2)
+	id := h.claim("runner").SliceID
+	h.toReview(id)
+	sl := h.slice(id)
+	reopen := func(comment string, capped bool) {
+		t.Helper()
+		if _, err := h.eng.ReviewThreadReopened(ctx(), "github", "", flow.ReviewThreadReopenedRequest{SliceID: id, Repo: sl.PR.Repo, Number: sl.PR.Number, ThreadID: "T1", CommentID: comment, Capped: capped}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reopen("C1", false)
+	reopen("C2", false)
+	reopen("C3", true)
+	first := h.slice(id).ThreadReopens["T1"].AskFlagID
+	var owner string
+	h.eng.View(func(s *flow.State) { owner = s.Flags[first].Owner })
+	if _, err := h.eng.ResolveFlag(ctx(), owner, "", first, "leave it as is"); err != nil {
+		t.Fatal(err)
+	}
+	if got := h.slice(id).ThreadReopens["T1"]; got.AskFlagID != "" || got.AskCommentID != "C3" {
+		t.Fatalf("answered ask state %+v, want the ask cleared and C3 remembered", got)
+	}
+	seq := h.eng.LastSeq()
+	reopen("C3", true)
+	if got := h.slice(id).ThreadReopens["T1"]; got.AskFlagID != "" || h.eng.LastSeq() != seq {
+		t.Fatalf("the covered pushback raised the ask again: %+v, seq %d to %d", got, seq, h.eng.LastSeq())
+	}
+	reopen("C4", true)
+	second := h.slice(id).ThreadReopens["T1"]
+	if second.AskFlagID == "" || second.AskFlagID == first || second.AskCommentID != "C4" {
+		t.Fatalf("a new pushback raised no fresh ask: %+v", second)
+	}
+	h.eng = h.reload()
+	if got := h.slice(id).ThreadReopens["T1"]; got != second {
+		t.Fatalf("replayed state %+v, want %+v", got, second)
+	}
+}

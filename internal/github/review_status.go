@@ -276,6 +276,9 @@ func (c *statusClassifier) classify() error {
 			continue
 		}
 		answered, err := answeredOpen(thread, c.sl.ReviewAnswered, c.settings, c.activity.Viewer, func(comment Comment) (bool, error) {
+			if thread.Resolved {
+				return threadPushback(comment, c.settings, c.sl, c.owner, c.activity, c.canWrite)
+			}
 			return Counted(comment, c.settings, c.sl, c.activity, c.canWrite)
 		})
 		if err != nil {
