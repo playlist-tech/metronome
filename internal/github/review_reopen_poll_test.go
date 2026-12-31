@@ -202,7 +202,7 @@ func TestPollReviewerPushbackAfterPollerResolutionStartsRework(t *testing.T) {
 	if events := pollOnce(t, poll); slices.Contains(events, "review-rework") || slices.Contains(events, "review-thread-reopened") {
 		t.Fatalf("an untrusted reply reopened the resolved thread: %v", events)
 	}
-	poll.pushback("CT", github.Author{Login: "pat", Person: true})
+	poll.pushback("CT", github.Author{Login: "sam", Person: true})
 	events := pollOnce(t, poll)
 	if !slices.Contains(events, "review-thread-reopened") || !slices.Contains(events, "review-rework") {
 		t.Fatalf("a trusted reply on the resolved thread was ignored: %v", events)
@@ -217,7 +217,7 @@ func TestPollReviewerPushbackAfterPollerResolutionStartsRework(t *testing.T) {
 
 func TestPollReopenCapStopsReworkAndAsksTheOwnerOnce(t *testing.T) {
 	poll := resolvedAfterRework(t, flow.PartialReviewSettings{})
-	person := github.Author{Login: "pat", Person: true}
+	person := github.Author{Login: "sam", Person: true}
 	for round := 1; round <= flow.DefaultReopenCap; round++ {
 		poll.pushback("CT"+string(rune('0'+round)), person)
 		var seen []string
@@ -281,7 +281,7 @@ func (test *commandPoll) eng() *flow.Engine { return test.engine }
 func atCap(t *testing.T) (*commandPoll, string) {
 	t.Helper()
 	poll := resolvedAfterRework(t, flow.PartialReviewSettings{})
-	person := github.Author{Login: "pat", Person: true}
+	person := github.Author{Login: "sam", Person: true}
 	for round := 1; round <= flow.DefaultReopenCap; round++ {
 		poll.pushback("CT"+string(rune('0'+round)), person)
 		var seen []string
@@ -347,7 +347,7 @@ func TestPollClearsTheCapAskOnceWhenSomeoneElseResolves(t *testing.T) {
 
 func TestPollFailedUnresolveOnTheLastReopeningStillStartsRework(t *testing.T) {
 	poll := resolvedAfterRework(t, flow.PartialReviewSettings{ReopenCap: new(1)})
-	poll.pushback("CT1", github.Author{Login: "pat", Person: true})
+	poll.pushback("CT1", github.Author{Login: "sam", Person: true})
 	poll.reviews.unresolveErr = errors.New("write refused")
 	var recorded, errs []string
 	for range 3 {
@@ -386,7 +386,7 @@ func TestPollRaisesANewCapAskWhenTheThreadIsReopenedPastTheCapAfterAClear(t *tes
 	poll.clock = poll.clock.Add(time.Minute)
 	thread.Comments = append(thread.Comments, github.Comment{ID: "CR", Author: github.Author{Login: "example", Bot: true}, Body: "Added.\n<!-- metronome:reply r9 CTX -->", URL: "https://example.com/CR", CreatedAt: poll.clock})
 	thread.Resolved, thread.ResolvedBy = true, poll.reviews.activity.Viewer
-	poll.pushback("CTY", github.Author{Login: "pat", Person: true})
+	poll.pushback("CTY", github.Author{Login: "sam", Person: true})
 	for range 3 {
 		if events := pollOnce(t, poll); slices.Contains(events, "review-rework") {
 			t.Fatalf("rework started past the cap: %v", events)
@@ -430,7 +430,7 @@ func (test *commandPoll) approveCurrentHead() {
 func TestPollApprovedSliceCountsPushbackOnPollerResolvedThread(t *testing.T) {
 	poll := resolvedAfterRework(t, flow.PartialReviewSettings{})
 	poll.approveCurrentHead()
-	poll.pushback("CT1", github.Author{Login: "pat", Person: true})
+	poll.pushback("CT1", github.Author{Login: "sam", Person: true})
 	var seen []string
 	for range 3 {
 		seen = append(seen, pollOnce(t, poll)...)
@@ -445,7 +445,7 @@ func TestPollApprovedSliceCountsPushbackOnPollerResolvedThread(t *testing.T) {
 
 func TestPollApprovedSliceAtTheCapAsksTheOwner(t *testing.T) {
 	poll := resolvedAfterRework(t, flow.PartialReviewSettings{ReopenCap: new(1)})
-	person := github.Author{Login: "pat", Person: true}
+	person := github.Author{Login: "sam", Person: true}
 	poll.pushback("CT1", person)
 	var seen []string
 	for range 3 {

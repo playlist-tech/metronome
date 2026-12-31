@@ -2463,7 +2463,10 @@ A resolved thread is answered whatever comes after it unless `review.resolved_re
 - `any`: every resolved thread that holds a Metronome reply reopens on a trusted comment strictly later than
   the poller's latest reply, whoever resolved it (a person, the reviewer bot or the poller); the resolver is
   not read. A resolved thread with no Metronome reply has no answer to count pushback from and stays answered.
-Under `poller` and `any`, an untrusted later comment never reopens a thread. A reopened thread's pushback is
+Under `poller` and `any`, an untrusted later comment never reopens a thread, and neither does a later comment
+by the PR author, the poller viewer or the item owner: those answer a thread rather than dispute it, so
+reopening, the reopen count, rework entry, triage and readiness all use the same rule for which later comment
+is pushback (a trusted comment by anyone else, as for unresolved threads below). A reopened thread's pushback is
 acted on instead of ignored: the poller unresolves the thread on GitHub and records the forward-only
 `review_thread_reopened` event naming the thread and the triggering comment; a failed unresolve is reported in
 poll health and retried, and the decision does not wait for it. `review.reopen_cap` (an integer from 1 to 20,
@@ -2477,7 +2480,17 @@ unseen or uncounted. A trusted bot's no-findings review body does not start rewo
 cap. Under `poller`, GitHub reports the resolver's actor type with its login, and only the resolver's own
 identity decides whether it is a bot, never the viewer's: a resolver reported as a bot (or, with no reported
 type, one whose login ends in `[bot]`) counts as the poller when it matches the app, so a person whose login
-equals the app's slug is a person and their resolution is respected.
+equals the app's slug is a person and their resolution is respected. Because a User-typed resolver whose login
+is the app's bare slug could also be the app itself, poll health names that shape for a thread holding a
+Metronome reply, so a `poller` workstream whose own resolutions never match is visible rather than silent.
+Under `poller` and `any`, Metronome's merge gate and the required-reviewer readiness check follow the
+poller's counted reopenings for a resolved thread instead of judging its comments: a reopen-eligible thread
+GitHub shows resolved refuses the merge only while the slice records a reopening for a comment strictly later
+than Metronome's latest reply in it. An untrusted comment, the PR author's or item owner's comment, or
+pushback past the cap therefore never refuses a merge on a resolved thread; a new Metronome reply clears a
+counted reopening, and a thread the poller has unresolved is held by the unresolved-thread rules. A merge
+confirmation is refused when `review.resolved_replies` or the slice's recorded reopenings changed since it
+was prepared.
 The triage and standing-approval rules below extend these conventions to held and approved PRs.
 
 ### Review command tracking

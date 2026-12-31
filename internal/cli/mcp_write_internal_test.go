@@ -325,3 +325,21 @@ func TestSameMergeTargetComparesOptionalRed(t *testing.T) {
 		t.Fatal("an on_optional_red change kept the pinned target")
 	}
 }
+
+func TestSameMergeTargetComparesResolvedRepliesAndReopenings(t *testing.T) {
+	pinned := github.MergeTarget{Host: "github.com", Repo: "acme/app", Number: 7, Head: strings.Repeat("a", 40), ResolvedReplies: flow.ResolvedRepliesPoller, ThreadReopens: map[string]flow.ThreadReopen{"T1": {Count: 1, CommentID: "C2"}}}
+	current := pinned
+	current.ThreadReopens = map[string]flow.ThreadReopen{"T1": {Count: 1, CommentID: "C2"}}
+	if !sameMergeTarget(current, pinned) {
+		t.Fatal("identical targets differ")
+	}
+	current.ResolvedReplies = flow.ResolvedRepliesAny
+	if sameMergeTarget(current, pinned) {
+		t.Fatal("a resolved_replies change kept the pinned target")
+	}
+	current.ResolvedReplies = pinned.ResolvedReplies
+	current.ThreadReopens = map[string]flow.ThreadReopen{"T1": {Count: 2, CommentID: "C4"}}
+	if sameMergeTarget(current, pinned) {
+		t.Fatal("a newly counted reopening kept the pinned target")
+	}
+}

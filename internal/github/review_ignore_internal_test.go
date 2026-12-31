@@ -77,7 +77,7 @@ func TestIgnoredReviewKeepsChangeRequestsAndOpenThreads(t *testing.T) {
 	canWrite := func(string) (bool, error) { return true, nil }
 	ignored := func(review ReviewBody, activity *Activity) string {
 		t.Helper()
-		reason, err := ignoredReview(review, settings, flow.Slice{ID: "S1"}, activity, canWrite)
+		reason, err := ignoredReview(review, settings, flow.Slice{ID: "S1"}, "", activity, canWrite)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -129,7 +129,7 @@ func TestIgnoredReviewKeepsChangeRequestsAndOpenThreads(t *testing.T) {
 	settings.ResolvedReplies = flow.ResolvedRepliesPoller
 	settings.ReopenCap = 2
 	capped := flow.Slice{ID: "S1", ThreadReopens: map[string]flow.ThreadReopen{"T2": {Count: 2, AskFlagID: "F1"}}}
-	if reason, err := ignoredReview(review, settings, capped, polled, canWrite); err != nil || reason != noFindingsReason {
+	if reason, err := ignoredReview(review, settings, capped, "", polled, canWrite); err != nil || reason != noFindingsReason {
 		t.Fatalf("a capped thread started rework through the review body: %q, %v", reason, err)
 	}
 	person := review
@@ -137,7 +137,7 @@ func TestIgnoredReviewKeepsChangeRequestsAndOpenThreads(t *testing.T) {
 	if ignored(person, &Activity{}) != "" || ignoredConversation(person.Comment, settings) != "" {
 		t.Fatal("a person's no-findings text was ignored")
 	}
-	if mustReason(ignoredReview(review, flow.ReviewSettings{}, flow.Slice{}, &Activity{}, canWrite)) != "" || ignoredConversation(review.Comment, flow.ReviewSettings{}) != "" {
+	if mustReason(ignoredReview(review, flow.ReviewSettings{}, flow.Slice{}, "", &Activity{}, canWrite)) != "" || ignoredConversation(review.Comment, flow.ReviewSettings{}) != "" {
 		t.Fatal("empty lists ignored a comment")
 	}
 	fix := Comment{ID: "C1", Author: Author{Login: "pat", Person: true}, Body: "/metronome fix"}

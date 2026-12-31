@@ -737,7 +737,7 @@ func reviewTrigger(sl flow.Slice, settings flow.ReviewSettings, activity *Activi
 		return matched && comment.ID == command.ID
 	}
 	entries, bareCommand, err := collectReviewEntries(sl, settings, activity, canWrite, reviewEntryScope{
-		owned: owned, head: snap.HeadSHA, floor: floor, consider: consider, openThread: openThread, cover: cover,
+		owned: owned, head: snap.HeadSHA, floor: floor, consider: consider, openThread: openThread, cover: cover, owner: owner,
 	})
 	if err != nil {
 		return nil, nil, nil, err
@@ -873,6 +873,8 @@ type reviewEntryScope struct {
 	cover         approvalCover
 	verdicts      map[string]verdictFeedback
 	ignoreChecked bool
+	// owner is the item owner, whose comments answer a resolved thread rather than reopen it.
+	owner string
 }
 
 func collectReviewEntries(sl flow.Slice, settings flow.ReviewSettings, activity *Activity, canWrite func(string) (bool, error), scope reviewEntryScope) ([]reviewEntry, flow.ReviewComment, error) {
@@ -894,6 +896,11 @@ func collectReviewEntries(sl flow.Slice, settings flow.ReviewSettings, activity 
 			continue
 		}
 		answered, err := answeredOpen(thread, sl.ReviewAnswered, settings, activity.Viewer, func(comment Comment) (bool, error) {
+			if thread.Resolved {
+				// A resolved thread that is not settled is reopen-eligible: only the pushback
+				// that would reopen it on GitHub makes it feedback again.
+				return threadPushback(comment, settings, sl, scope.owner, activity, canWrite)
+			}
 			return Counted(comment, settings, sl, activity, canWrite)
 		})
 		if err != nil {
@@ -984,7 +991,7 @@ func collectReviewEntries(sl flow.Slice, settings flow.ReviewSettings, activity 
 		ignored := ""
 		if !scope.ignoreChecked {
 			var err error
-			if ignored, err = ignoredReview(review, settings, sl, activity, canWrite); err != nil {
+			if ignored, err = ignoredReview(review, settings, sl, scope.owner, activity, canWrite); err != nil {
 				return nil, bareCommand, err
 			}
 		}

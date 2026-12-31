@@ -2954,7 +2954,9 @@ resolved, strictly later than Metronome's latest reply in it, reopens the thread
 - `any`: every resolved thread that holds a Metronome reply reopens, whoever resolved it: a person, the
   reviewer bot or the poller.
 
-An untrusted later reply never reopens a thread. Any other value is refused. Set it with
+An untrusted later reply never reopens a thread, and neither does a later comment by the PR author or the
+item owner, which answers it. Under `poller` and `any`, Metronome's merge refuses on a resolved thread only
+while the poller has counted a reopening for it that no later Metronome reply has answered. Any other value is refused. Set it with
 `workstream set NAME --resolved-replies ignore|poller|any` and restore inheritance with
 `workstream set NAME --inherit review.resolved_replies`. It inherits like the other review settings; `workstream show` prints it as `Resolved replies: MODE (source)`,
 `workstream list` adds `resolved-replies:MODE` when it is not `ignore`, and the `--json` output of both carries

@@ -46,6 +46,8 @@ func resolverIsViewer(thread Thread, viewer string) bool {
 	if thread.ResolvedBy == "" || viewer == "" {
 		return false
 	}
+	// No live query on an app-resolved thread has confirmed the shape below; slugResolver
+	// surfaces the one ambiguous shape in poll health rather than guessing either way.
 	// GitHub's GraphQL schema types PullRequestReviewThread.resolvedBy as User (nullable), the
 	// same type as viewer, so an app poller's own resolution is expected back User-typed with
 	// the viewer's login ("slug[bot]"); that matches below by exact login or by the [bot]
@@ -58,6 +60,17 @@ func resolverIsViewer(thread Thread, viewer string) bool {
 	// login equals the app's slug is not the poller.
 	bot := thread.ResolverType == "Bot" || (thread.ResolverType == "" && strings.HasSuffix(strings.ToLower(thread.ResolvedBy), "[bot]"))
 	return isViewer(Author{Login: thread.ResolvedBy, Bot: bot}, viewer)
+}
+
+// slugResolver reports whether GitHub reported a resolver as a User whose login is the app
+// viewer's bare slug. That shape is ambiguous: an app's slug may equal the login of the
+// account that owns it, so it is read as that person (resolverIsViewer fails closed), but
+// it is also how an app's own resolution would look if GitHub ever returned it so. Poll
+// health names it so a poller that never matches its own resolutions is visible.
+func slugResolver(thread Thread, viewer string) bool {
+	login := strings.ToLower(viewer)
+	return thread.ResolverType == "User" && strings.HasSuffix(login, "[bot]") &&
+		strings.EqualFold(thread.ResolvedBy, strings.TrimSuffix(login, "[bot]"))
 }
 
 func pollerResolved(thread Thread, viewer string) bool {
@@ -99,6 +112,27 @@ func reopenCapped(sl flow.Slice, settings flow.ReviewSettings, thread Thread, vi
 	return !reopenRecorded(thread, state, viewer)
 }
 
+// gateThreadOpen reports whether a thread holds the merge gate, and the required-reviewer
+// readiness check, open. An unresolved thread is open unless it was answered and no comment
+// other than Metronome's own reply follows the answer, exactly as before reopening existed.
+// A resolved thread under ignore, or one not reopen-eligible, is settled. A reopen-eligible
+// resolved thread is open only while the poller has counted (recorded) a reopening for a
+// comment strictly later than its latest reply: the poller decides pushback with the full
+// trust, PR-author, item-owner and cap rules, and the gate has none of that context, so it
+// follows the poller's decision instead of judging comments itself. An untrusted comment, the
+// PR author's or item owner's, or pushback past the cap therefore never refuses a merge on a
+// thread GitHub shows resolved, and a new Metronome reply clears a counted reopening.
+func gateThreadOpen(thread Thread, answered []flow.AnsweredThread, reopens map[string]flow.ThreadReopen, settings flow.ReviewSettings, viewer string) bool {
+	if settledResolved(thread, settings, viewer) {
+		return false
+	}
+	if thread.Resolved {
+		return reopenRecorded(thread, reopens[thread.ID], viewer)
+	}
+	open, _ := answeredOpen(thread, answered, settings, viewer, notOwnReply(viewer))
+	return !open
+}
+
 // reopenRecorded reports whether the recorded reopening came from a comment that is
 // later than the poller's latest reply, so the thread's pending pushback was already
 // counted.
@@ -122,7 +156,10 @@ func latestOwnReply(thread Thread, viewer string) int {
 	return latest
 }
 
-func reopenPushback(thread Thread, sl flow.Slice, settings flow.ReviewSettings, activity *Activity, canWrite func(string) (bool, error)) (*Comment, error) {
+// reopenPushback returns the earliest comment strictly later than the poller's latest reply
+// that threadPushback counts, so the PR author's or item owner's comment on a resolved thread
+// neither reopens it nor spends a reopen, just as it does not leave the thread unanswered.
+func reopenPushback(thread Thread, sl flow.Slice, settings flow.ReviewSettings, owner string, activity *Activity, canWrite func(string) (bool, error)) (*Comment, error) {
 	reply := latestOwnReply(thread, activity.Viewer)
 	if reply < 0 {
 		return nil, nil
@@ -139,7 +176,7 @@ func reopenPushback(thread Thread, sl flow.Slice, settings flow.ReviewSettings, 
 		if comment.ID == thread.Comments[reply].ID || !comment.CreatedAt.After(at) {
 			continue
 		}
-		ok, err := Counted(comment, settings, sl, activity, canWrite)
+		ok, err := threadPushback(comment, settings, sl, owner, activity, canWrite)
 		if err != nil || ok {
 			if err != nil {
 				return nil, err
@@ -176,6 +213,9 @@ func (p Poller) reopenThreads(ctx context.Context, sl flow.Slice, snap *Snapshot
 				}
 				continue
 			}
+			if slugResolver(thread, activity.Viewer) && hasOwnReply(thread, activity.Viewer) {
+				res.Notes = append(res.Notes, fmt.Sprintf("%s: resolver of review thread %s is reported as user %s, the app's bare slug; reading it as that person, not the poller, and leaving the thread resolved", sl.ID, thread.ID, thread.ResolvedBy))
+			}
 			if state.AskFlagID != "" {
 				var out flow.Result
 				req := flow.ReviewReopenAskClearedRequest{SliceID: sl.ID, Repo: snap.Repo, Number: snap.Number, ThreadID: thread.ID}
@@ -188,7 +228,7 @@ func (p Poller) reopenThreads(ctx context.Context, sl flow.Slice, snap *Snapshot
 		if !reopenEligible(thread, settings, activity.Viewer) {
 			continue
 		}
-		comment, err := reopenPushback(thread, sl, settings, activity, canWrite)
+		comment, err := reopenPushback(thread, sl, settings, res.itemOwners[sl.ItemID], activity, canWrite)
 		if err != nil {
 			res.repoError(snap.Repo, sl.ID, err)
 			return

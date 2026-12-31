@@ -121,7 +121,7 @@ func assessFeedback(sl flow.Slice, settings flow.ReviewSettings, owner string, s
 			return result, err
 		}
 		if ok {
-			ignored, err := ignoredReview(r, settings, sl, read.Activity, canWrite)
+			ignored, err := ignoredReview(r, settings, sl, owner, read.Activity, canWrite)
 			if err != nil {
 				return result, err
 			}

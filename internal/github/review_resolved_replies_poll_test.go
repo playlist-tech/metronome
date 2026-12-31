@@ -63,7 +63,7 @@ func TestPollResolvedRepliesIgnoreLeavesPollerResolvedThreadsAnswered(t *testing
 // approved slice, still reopens nothing and asks nobody: the cap has no effect.
 func TestPollResolvedRepliesIgnoreNeverCountsOrAsks(t *testing.T) {
 	poll := resolvedAfterRework(t, flow.PartialReviewSettings{ReopenCap: new(1), ResolvedReplies: new(flow.ResolvedRepliesIgnore)})
-	person := github.Author{Login: "pat", Person: true}
+	person := github.Author{Login: "sam", Person: true}
 	var events []string
 	for _, id := range []string{"CT1", "CT2", "CT3"} {
 		poll.pushback(id, person)
@@ -106,7 +106,7 @@ func TestPollResolvedRepliesAnyReopensWhoeverResolved(t *testing.T) {
 // Under any, review.reopen_cap bounds reopenings of a thread a person resolved too.
 func TestPollResolvedRepliesAnyHonorsTheReopenCap(t *testing.T) {
 	poll := resolvedAfterRework(t, flow.PartialReviewSettings{ReopenCap: new(1), ResolvedReplies: new(flow.ResolvedRepliesAny)})
-	person := github.Author{Login: "pat", Person: true}
+	person := github.Author{Login: "sam", Person: true}
 	poll.reviews.activity.Threads[0].ResolvedBy = "lee"
 	poll.pushback("CT1", person)
 	var seen []string
@@ -139,4 +139,47 @@ func TestPollResolvedRepliesAnyHonorsTheReopenCap(t *testing.T) {
 			t.Fatalf("the cap ask was cleared by a person's resolution under any: %+v", f)
 		}
 	})
+}
+
+// The item owner's or PR author's later comment on a resolved thread answers it rather than
+// disputing it, exactly as it does for readiness and triage, so under poller or any it
+// neither unresolves the thread nor spends a reopening nor raises a cap ask.
+func TestPollResolvedRepliesOwnerAndAuthorCommentsDoNotReopen(t *testing.T) {
+	for _, mode := range []string{flow.ResolvedRepliesPoller, flow.ResolvedRepliesAny} {
+		for name, later := range map[string]github.Author{"item owner": {Login: "pat", Person: true}, "PR author": {Login: "dev", Person: true}} {
+			t.Run(mode+"/"+name, func(t *testing.T) {
+				test := newCommandPollWithReviewDefaults(t, true, quietReplies(mode))
+				test.reviews.activity.Author = github.Author{Login: "dev", Person: true}
+				test.pollerResolved("example[bot]", later)
+				var events []string
+				for range 3 {
+					for _, action := range test.rawPoll().Recorded {
+						events = append(events, action.Event)
+					}
+				}
+				assertNothingReopened(t, test, events)
+			})
+		}
+	}
+}
+
+// A User-typed resolver whose login is the app's bare slug is read as a person, so the
+// thread stays resolved, but poll health names the shape instead of staying silent.
+func TestPollNotesAUserTypedResolverNamedLikeTheAppSlug(t *testing.T) {
+	test := newCommandPollWithReviewDefaults(t, true, quietReplies(flow.ResolvedRepliesPoller))
+	test.pollerResolved("example", github.Author{Login: "sam", Person: true})
+	test.reviews.activity.Threads[0].ResolverType = "User"
+	result := test.rawPoll()
+	if resultRecorded(result, "review-thread-reopened") || test.reviews.unresolutions != 0 {
+		t.Fatalf("a User-typed slug resolver was read as the poller: %+v", result)
+	}
+	if !slices.ContainsFunc(result.Notes, func(note string) bool { return strings.Contains(note, "reported as user example, the app's bare slug") }) {
+		t.Fatalf("no poll-health note for the ambiguous resolver: %v", result.Notes)
+	}
+	other := newCommandPollWithReviewDefaults(t, true, quietReplies(flow.ResolvedRepliesPoller))
+	other.pollerResolved("lee", github.Author{Login: "sam", Person: true})
+	other.reviews.activity.Threads[0].ResolverType = "User"
+	if result := other.rawPoll(); slices.ContainsFunc(result.Notes, func(note string) bool { return strings.Contains(note, "bare slug") }) {
+		t.Fatalf("a person's resolution was noted as ambiguous: %v", result.Notes)
+	}
 }

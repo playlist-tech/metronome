@@ -69,7 +69,7 @@ func ignoredConversation(comment Comment, settings flow.ReviewSettings) string {
 // review still counts while the bot has a comment in an open thread. A thread the
 // poller resolved stays answered unless a counted comment pushed back after the
 // poller's latest reply, and a thread past the reopen cap never un-ignores the review.
-func ignoredReview(review ReviewBody, settings flow.ReviewSettings, sl flow.Slice, activity *Activity, canWrite func(string) (bool, error)) (string, error) {
+func ignoredReview(review ReviewBody, settings flow.ReviewSettings, sl flow.Slice, owner string, activity *Activity, canWrite func(string) (bool, error)) (string, error) {
 	if review.State == ReviewChangesRequested {
 		return "", nil
 	}
@@ -88,7 +88,7 @@ func ignoredReview(review ReviewBody, settings flow.ReviewSettings, sl flow.Slic
 			// A capped thread goes to the owner; its pushback must not start rework through the review body.
 			continue
 		}
-		pushback, err := reopenPushback(thread, sl, settings, activity, canWrite)
+		pushback, err := reopenPushback(thread, sl, settings, owner, activity, canWrite)
 		if err != nil {
 			return "", err
 		}

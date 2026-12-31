@@ -194,7 +194,7 @@ func (c *statusClassifier) quietEntries(owner string) (time.Time, error) {
 		return false
 	}
 	_, _, err := collectReviewEntries(c.sl, c.settings, c.activity, c.canWrite, reviewEntryScope{
-		owned: owned, head: c.snap.HeadSHA, floor: floor, consider: consider, openThread: openThread, cover: c.cover,
+		owned: owned, head: c.snap.HeadSHA, floor: floor, consider: consider, openThread: openThread, cover: c.cover, owner: c.owner,
 	})
 	return newest, err
 }
@@ -372,7 +372,7 @@ func (c *statusClassifier) classify() error {
 			continue
 		}
 		covered := c.cover.coversApprovedBody(review, c.settings, head)
-		ignored, err := ignoredReview(review, c.settings, c.sl, c.activity, c.canWrite)
+		ignored, err := ignoredReview(review, c.settings, c.sl, c.owner, c.activity, c.canWrite)
 		if err != nil {
 			return err
 		}

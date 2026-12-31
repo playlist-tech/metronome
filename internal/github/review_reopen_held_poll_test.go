@@ -11,8 +11,9 @@ import (
 )
 
 // heldPushbackRound answers and resolves thread TP while checks are pending, so the
-// slice is back in PR open, then adds a trusted pushback and turns checks green. The
-// next polls propose ready for review, which holds it, and returns their events.
+// slice is back in PR open, then adds a trusted pushback from someone other than the PR
+// author or item owner and turns checks green. The next polls propose ready for review,
+// which the unanswered thread holds, and returns their events.
 func (test *commandPoll) heldPushbackRound(id string) []string {
 	test.t.Helper()
 	test.snap.HeadChecks = github.ChecksPending
@@ -20,7 +21,7 @@ func (test *commandPoll) heldPushbackRound(id string) []string {
 	if status := slice(test.t, test.engine).Status; status != flow.SlicePROpen {
 		test.t.Fatalf("slice %s, want it back in PR open", status)
 	}
-	test.pushback(id, github.Author{Login: "pat", Person: true})
+	test.pushback(id, github.Author{Login: "sam", Person: true})
 	test.snap.HeadChecks = github.ChecksSuccess
 	var seen []string
 	for range 3 {
@@ -54,10 +55,12 @@ func TestPollHeldForReadyForReviewCountsPushbackOnPollerResolvedThread(t *testin
 			if review.ReopenCap != nil {
 				limit = *review.ReopenCap
 			}
-			person := github.Author{Login: "pat", Person: true}
+			person := github.Author{Login: "sam", Person: true}
 			for round := 1; round <= limit; round++ {
 				seen := poll.heldPushbackRound("CT" + string(rune('0'+round)))
-				if !slices.Contains(seen, "ready-for-review") || !slices.Contains(seen, "review-rework") || !slices.Contains(seen, "review-thread-reopened") {
+				// The trusted pushback leaves the thread unanswered, so ready for review stays held
+				// and the held path counts the reopening before its rework starts.
+				if slices.Contains(seen, "ready-for-review") || !slices.Contains(seen, "review-rework") || !slices.Contains(seen, "review-thread-reopened") {
 					t.Fatalf("round %d: events %v", round, seen)
 				}
 				if got := slice(t, poll.engine).ThreadReopens["TP"].Count; got != round {
