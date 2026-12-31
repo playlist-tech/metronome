@@ -107,7 +107,7 @@ func assessFeedback(sl flow.Slice, settings flow.ReviewSettings, owner string, s
 			}
 		}
 	}
-	verdicts, err := verdictFeedbacks(read.Activity, settings, sl, snap.HeadSHA, canWrite)
+	verdicts, err := verdictFeedbacks(read.Activity, settings, sl, owner, snap.HeadSHA, canWrite)
 	if err != nil {
 		return result, err
 	}
@@ -120,7 +120,13 @@ func assessFeedback(sl flow.Slice, settings flow.ReviewSettings, owner string, s
 		if err != nil {
 			return result, err
 		}
-		ok = ok && ignoredReview(r, settings, read.Activity) == ""
+		if ok {
+			ignored, err := ignoredReview(r, settings, sl, owner, read.Activity, canWrite)
+			if err != nil {
+				return result, err
+			}
+			ok = ignored == ""
+		}
 		if verdict, found := verdicts[r.ID]; found && verdict.startsRework() && !ok {
 			ok = !slices.Contains(sl.ReviewHandled, r.ID) && r.CreatedAt.After(anchor) && strings.TrimSpace(r.Body) != ""
 		}
@@ -207,9 +213,17 @@ func (p Poller) feedback(ctx context.Context, sl flow.Slice, snap *Snapshot, rea
 	return f
 }
 
+func unheldTriage(sl flow.Slice, settings flow.ReviewSettings) bool {
+	return sl.Status == flow.SlicePROpen && sl.ReviewHold == nil && len(settings.RequiredAIReviewers) > 0 && settings.QuietSeconds != 0
+}
+
+func triageEligible(sl flow.Slice, settings flow.ReviewSettings) bool {
+	return sl.Status == flow.SliceApproved || (sl.Status == flow.SlicePROpen && sl.ReviewHold != nil && sl.ReviewHold.Kind == flow.ReviewHoldThreads && sl.ReviewHold.ThreadsCurrent) || unheldTriage(sl, settings)
+}
+
 func (p Poller) triage(ctx context.Context, sl flow.Slice, snap *Snapshot, settings flow.ReviewSettings, read *ActivityRead, res *PollResult) {
-	unheld := sl.Status == flow.SlicePROpen && sl.ReviewHold == nil && len(settings.RequiredAIReviewers) > 0 && settings.QuietSeconds != 0
-	eligible := sl.Status == flow.SliceApproved || (sl.Status == flow.SlicePROpen && sl.ReviewHold != nil && sl.ReviewHold.Kind == flow.ReviewHoldThreads && sl.ReviewHold.ThreadsCurrent) || unheld
+	unheld := unheldTriage(sl, settings)
+	eligible := triageEligible(sl, settings)
 	if sl.PR == nil || !sl.PR.ChecksRecorded || !sl.PR.ChecksGreen || (snap != nil && snap.HeadChecks == ChecksFailure) {
 		if sl.Status == flow.SlicePROpen {
 			p.commandRework(ctx, sl, snap, read, res)

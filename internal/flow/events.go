@@ -528,6 +528,8 @@ func (s *State) apply(e Event) error {
 		return s.applyFeatureFlagRecorded(e)
 	case EvTriageAskRecorded, EvTriageAskCleared:
 		return s.applyTriageAsk(e)
+	case EvReviewThreadReopened:
+		return s.applyThreadReopened(e)
 	case EvReviewHoldRecorded, EvReviewHoldCleared:
 		return s.applyReviewHold(e)
 	case EvPromotionFailureRecorded, EvPromotionFailureCleared:
@@ -680,7 +682,7 @@ func (s *State) apply(e Event) error {
 		}
 		return replaySettings(planGateFields, &ws.OwnPlanGate, &ws.stored.planGate, DefaultPlanGate(), p.Gate, p.Own)
 	case EvWorkstreamReviewSet:
-		p := reviewSettingsSet{Settings: ReviewSettings{HoldAskAfterSeconds: DefaultReviewSettings().HoldAskAfterSeconds}}
+		p := reviewSettingsSet{Settings: ReviewSettings{HoldAskAfterSeconds: DefaultReviewSettings().HoldAskAfterSeconds, ReopenCap: DefaultReopenCap}}
 		if err := json.Unmarshal(e.Data, &p); err != nil {
 			return err
 		}
@@ -1308,6 +1310,7 @@ func (s *State) apply(e Event) error {
 		if f.Subject.Kind == SubjectSlice {
 			if sl := s.Slices[f.Subject.ID]; sl != nil {
 				sl.reworkStopAnswered(f, p.Resolution == flagAnswered, e.At)
+				sl.clearReopenAsk(f.ID)
 			}
 		}
 		if p.Resolution == flagAnswered && f.Subject.Kind == SubjectSlice {

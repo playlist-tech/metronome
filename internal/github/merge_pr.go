@@ -43,6 +43,11 @@ type MergeTarget struct {
 	ClassicProtection string
 	OptionalRed       string
 	Answered          []flow.AnsweredThread
+	// ResolvedReplies is the workstream's review.resolved_replies; empty means ignore.
+	ResolvedReplies string
+	// ThreadReopens is the slice's recorded reopenings. Under resolved_replies poller or any, a
+	// resolved thread refuses the merge only while it holds a reopening the poller counted.
+	ThreadReopens map[string]flow.ThreadReopen
 }
 
 type MergePreview struct {
@@ -164,8 +169,9 @@ func (g GH) manualMergeReviews(ctx context.Context, target MergeTarget, snap *Sn
 		return mergeRefusal("GitHub has not approved the required reviews")
 	}
 	activity := read.Activity
+	settings := flow.ReviewSettings{ResolvedReplies: target.ResolvedReplies}
 	for _, thread := range activity.Threads {
-		if answered, _ := answeredOpen(thread, target.Answered, notOwnReply(activity.Viewer)); !thread.Resolved && !answered {
+		if gateThreadOpen(thread, target.Answered, target.ThreadReopens, settings, activity.Viewer) {
 			return mergeRefusal("a review thread is unresolved")
 		}
 	}

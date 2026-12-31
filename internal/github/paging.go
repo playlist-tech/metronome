@@ -61,7 +61,7 @@ func (d *reviewDecision) UnmarshalJSON(data []byte) error {
 const cursorFields = `totalCount pageInfo{hasNextPage hasPreviousPage startCursor endCursor}`
 const commentConnection = cursorFields + ` nodes{` + commentFields + `}`
 const reviewFields = `id url body submittedAt state commit{oid} author{login __typename}`
-const activityPagedQuery = `query($owner:String!,$name:String!,$number:Int!,$threads:String,$comments:String,$reviews:String,$withThreads:Boolean!,$withComments:Boolean!,$withReviews:Boolean!){repository(owner:$owner,name:$name){pullRequest(number:$number){reviewDecision headRefOid reviewThreads(first:100,after:$threads) @include(if:$withThreads){` + cursorFields + ` nodes{id path line originalLine isResolved isOutdated comments(first:100){` + commentConnection + `}}} comments(last:100,before:$comments) @include(if:$withComments){` + commentConnection + `} reviews(last:100,before:$reviews) @include(if:$withReviews){` + cursorFields + ` nodes{` + reviewFields + `}}}}}`
+const activityPagedQuery = `query($owner:String!,$name:String!,$number:Int!,$threads:String,$comments:String,$reviews:String,$withThreads:Boolean!,$withComments:Boolean!,$withReviews:Boolean!){repository(owner:$owner,name:$name){pullRequest(number:$number){reviewDecision headRefOid reviewThreads(first:100,after:$threads) @include(if:$withThreads){` + cursorFields + ` nodes{id path line originalLine isResolved resolvedBy{login __typename} isOutdated comments(first:100){` + commentConnection + `}}} comments(last:100,before:$comments) @include(if:$withComments){` + commentConnection + `} reviews(last:100,before:$reviews) @include(if:$withReviews){` + cursorFields + ` nodes{` + reviewFields + `}}}}}`
 const threadCommentsQuery = `query($owner:String!,$name:String!,$number:Int!,$id:ID!,$after:String){node(id:$id){... on PullRequestReviewThread{comments(first:100,after:$after){` + commentConnection + `}}} repository(owner:$owner,name:$name){pullRequest(number:$number){reviewDecision headRefOid}}}`
 const reviewsQuery = `query($owner:String!,$name:String!,$number:Int!,$after:String){repository(owner:$owner,name:$name){pullRequest(number:$number){reviewDecision headRefOid reviews(first:100,after:$after){` + cursorFields + ` nodes{id state submittedAt commit{oid} author{login __typename}}}}}}`
 
@@ -69,7 +69,11 @@ type wireThread struct {
 	ID, Path               string
 	Line, OriginalLine     int
 	IsResolved, IsOutdated bool
-	Comments               *connection[Comment]
+	ResolvedBy             *struct {
+		Login string
+		Type  string `json:"__typename"`
+	}
+	Comments *connection[Comment]
 }
 
 func (wire wireThread) thread(comments []Comment) Thread {
@@ -77,7 +81,11 @@ func (wire wireThread) thread(comments []Comment) Thread {
 	if line == 0 {
 		line = wire.OriginalLine
 	}
-	return Thread{ID: wire.ID, Path: wire.Path, Line: line, OriginalLine: wire.OriginalLine, Resolved: wire.IsResolved, Outdated: wire.IsOutdated, Comments: comments}
+	resolvedBy, resolverType := "", ""
+	if wire.ResolvedBy != nil {
+		resolvedBy, resolverType = wire.ResolvedBy.Login, wire.ResolvedBy.Type
+	}
+	return Thread{ResolvedBy: resolvedBy, ResolverType: resolverType, ID: wire.ID, Path: wire.Path, Line: line, OriginalLine: wire.OriginalLine, Resolved: wire.IsResolved, Outdated: wire.IsOutdated, Comments: comments}
 }
 
 type wireReview struct {

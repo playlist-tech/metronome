@@ -146,6 +146,8 @@ Workstreams:
   workstream set NAME --changes-requested on|off --fix-command TEXT --quiet-period 10m --trust auto|all|write|approvers|LOGIN,... --trusted-bots LOGIN,...
   workstream set NAME --approval-covers-bot-summaries on|off
   workstream set NAME --hold-ask-after 30m|0
+  workstream set NAME --resolved-replies ignore|poller|any  whether a trusted reviewer's later reply reopens a resolved thread: never (ignore, default), only threads Metronome resolved (poller), or any resolved thread (any)
+  workstream set NAME --reopen-cap N  how many times Metronome reopens one thread a reviewer disputes after it was resolved (1 to 20, default 2)
   workstream set NAME --required-ai-reviewers LOGIN,... --fallback-approvers ID,...
   workstream set NAME --ai-reviewer-aliases "REVIEWER=LOGIN,...;..."  count extra logins as a required AI reviewer
   workstream set NAME --ai-reviewer-check-runs on|off  count a required AI reviewer's app check run on the head as its review
@@ -3083,7 +3085,7 @@ func (a *app) workstream(ctx context.Context, args []string) error {
 	mergeCounts := map[string]**int{"rework-run-cap": &merge.ReworkRunCap, "rework-budget": &merge.ReworkBudget}
 	mergeCountFlags := map[string]*string{}
 	var landOlderFirst, landBeforeDependents *string
-	var changes, coverSummaries, checkRuns, command, quiet, holdAskAfter, trust, footer, prFooter, releaseTiers, releaseSliceGate, releaseDeploy, releaseDeployRetryLimit, releaseDeployAutoRunAgain, releaseManual, planApproval, inherit, featureFlag, readyRequires, promoteDrafts, promotionFailures, promotionFailureAskAfter, resolve *string
+	var changes, coverSummaries, checkRuns, command, quiet, holdAskAfter, trust, footer, prFooter, releaseTiers, releaseSliceGate, releaseDeploy, releaseDeployRetryLimit, releaseDeployAutoRunAgain, releaseManual, planApproval, inherit, featureFlag, readyRequires, promoteDrafts, promotionFailures, promotionFailureAskAfter, resolve, reopenCap, resolvedReplies *string
 	reviewLists := map[string]**[]string{
 		"trusted-bots": &settings.TrustedBots, "required-ai-reviewers": &settings.RequiredAIReviewers, "fallback-approvers": &settings.FallbackApprovers,
 		"approval-checks": &settings.ApprovalChecks, "ci-command-prefixes": &settings.CICommandPrefixes, "no-findings-patterns": &settings.NoFindingsPatterns,
@@ -3159,6 +3161,8 @@ func (a *app) workstream(ctx context.Context, args []string) error {
 		command = fs.String("fix-command", "", "")
 		quiet = fs.String("quiet-period", "", "")
 		holdAskAfter = fs.String("hold-ask-after", "", "")
+		reopenCap = fs.String("reopen-cap", "", "")
+		resolvedReplies = fs.String("resolved-replies", "", "")
 		trust = fs.String("trust", "", "")
 		readyRequires = fs.String("ready-requires", "", "")
 		promoteDrafts = fs.String("promote-drafts", "", "")
@@ -3489,6 +3493,14 @@ func (a *app) workstream(ctx context.Context, args []string) error {
 			}
 			seconds := int(duration / time.Second)
 			settings.HoldAskAfterSeconds = &seconds
+		} else if f.Name == "reopen-cap" {
+			limit, err := strconv.Atoi(*reopenCap)
+			if err != nil {
+				settingErr = usagef("invalid reopen-cap")
+			}
+			settings.ReopenCap = &limit
+		} else if f.Name == "resolved-replies" {
+			settings.ResolvedReplies = resolvedReplies
 		} else if f.Name == "trust" {
 			settings.Trust = trust
 		} else if f.Name == "ready-requires" {
@@ -3594,6 +3606,10 @@ func reviewSettingsText(settings flow.ReviewSettings) string {
 		triggers = append(triggers, "approval-checks:"+strings.Join(settings.ApprovalChecks, "/"))
 	}
 	triggers = append(triggers, "hold-ask-after:"+(time.Duration(settings.HoldAskAfterSeconds)*time.Second).String())
+	triggers = append(triggers, "reopen-cap:"+strconv.Itoa(settings.ReopenCap))
+	if settings.ResolvedRepliesMode() != flow.ResolvedRepliesIgnore {
+		triggers = append(triggers, "resolved-replies:"+settings.ResolvedRepliesMode())
+	}
 	if settings.ApprovalCoversBotSummaries {
 		triggers = append(triggers, "approval-covers-bot-summaries:on")
 	}

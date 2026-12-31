@@ -87,7 +87,7 @@ type statusClassifier struct {
 func explainReview(sl flow.Slice, settings flow.ReviewSettings, owner string, snap *Snapshot, read *ActivityRead, now time.Time, canWrite func(string) (bool, error), cover approvalCover) (reviewStatus, error) {
 	c := statusClassifier{sl: sl, owner: owner, settings: settings, snap: snap, activity: read.Activity, canWrite: canWrite, cover: cover,
 		carriedBy: map[string]string{}, recorded: map[string]bool{}, eligible: map[string]bool{}, queued: map[string]bool{}}
-	verdicts, err := verdictFeedbacks(read.Activity, settings, sl, snap.HeadSHA, canWrite)
+	verdicts, err := verdictFeedbacks(read.Activity, settings, sl, owner, snap.HeadSHA, canWrite)
 	if err != nil {
 		return reviewStatus{}, err
 	}
@@ -194,7 +194,7 @@ func (c *statusClassifier) quietEntries(owner string) (time.Time, error) {
 		return false
 	}
 	_, _, err := collectReviewEntries(c.sl, c.settings, c.activity, c.canWrite, reviewEntryScope{
-		owned: owned, head: c.snap.HeadSHA, floor: floor, consider: consider, openThread: openThread, cover: c.cover,
+		owned: owned, head: c.snap.HeadSHA, floor: floor, consider: consider, openThread: openThread, cover: c.cover, owner: c.owner,
 	})
 	return newest, err
 }
@@ -272,16 +272,23 @@ const ownRunReason = "comment by a run on this slice: a run's own notes never st
 func (c *statusClassifier) classify() error {
 	head := c.snap.HeadSHA
 	for _, thread := range c.activity.Threads {
-		if thread.Resolved || len(thread.Comments) == 0 {
+		if settledResolved(thread, c.settings, c.activity.Viewer) || len(thread.Comments) == 0 {
 			continue
 		}
-		answered, err := answeredOpen(thread, c.sl.ReviewAnswered, func(comment Comment) (bool, error) {
+		answered, err := answeredOpen(thread, c.sl.ReviewAnswered, c.settings, c.activity.Viewer, func(comment Comment) (bool, error) {
+			if thread.Resolved {
+				return threadPushback(comment, c.settings, c.sl, c.owner, c.activity, c.canWrite)
+			}
 			return Counted(comment, c.settings, c.sl, c.activity, c.canWrite)
 		})
 		if err != nil {
 			return err
 		}
 		if answered {
+			continue
+		}
+		if reopenCapped(c.sl, c.settings, thread, c.activity.Viewer) {
+			c.add(false, "review thread", thread.Comments[0].URL, fmt.Sprintf("reopened %d times; the reopen cap of %d is reached, so the item owner decides", c.sl.ThreadReopens[thread.ID].Count, c.settings.ReopenCap), thread.Comments[0].CreatedAt, thread.ID)
 			continue
 		}
 		comments := slices.Clone(thread.Comments)
@@ -368,7 +375,10 @@ func (c *statusClassifier) classify() error {
 			continue
 		}
 		covered := c.cover.coversApprovedBody(review, c.settings, head)
-		ignored := ignoredReview(review, c.settings, c.activity)
+		ignored, err := ignoredReview(review, c.settings, c.sl, c.owner, c.activity, c.canWrite)
+		if err != nil {
+			return err
+		}
 		if verdict, found := c.verdicts[review.ID]; found {
 			if verdict.startsRework() {
 				ignored = ""

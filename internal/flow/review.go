@@ -119,8 +119,11 @@ type ReviewScope struct {
 	Approvers, Handled, Replies []string
 	Owned, Stored               []string
 	Answered                    []AnsweredThread
-	Settings                    ReviewSettings
-	Live                        bool
+	ThreadReopens               map[string]ThreadReopen
+	// ItemOwner is the slice's item owner, whose comments answer a resolved thread rather than reopen it.
+	ItemOwner string
+	Settings  ReviewSettings
+	Live      bool
 }
 
 func (h SliceHistory) ReviewScope() (ReviewScope, bool) {
@@ -133,6 +136,7 @@ func (h SliceHistory) ReviewScope() (ReviewScope, bool) {
 	scope.Handled = slices.Clone(scope.Handled)
 	scope.Replies = slices.Clone(scope.Replies)
 	scope.Answered = slices.Clone(scope.Answered)
+	scope.ThreadReopens = maps.Clone(scope.ThreadReopens)
 	scope.Owned = slices.Clone(scope.Owned)
 	scope.Stored = slices.Clone(scope.Stored)
 	scope.Settings = scope.Settings.clone()
@@ -307,6 +311,20 @@ const (
 	ResolveNone = "none"
 )
 
+// Resolved-reply modes for review.resolved_replies. The default, ignore, is
+// stored empty so event logs recorded before the setting existed replay unchanged.
+const (
+	ResolvedRepliesIgnore = "ignore"
+	ResolvedRepliesPoller = "poller"
+	ResolvedRepliesAny    = "any"
+)
+
+const (
+	DefaultReopenCap = 2
+	MinReopenCap     = 1
+	MaxReopenCap     = 20
+)
+
 type ReviewSettings struct {
 	ReadyRequires                   string   `json:"ready_requires,omitempty"`
 	PromoteDrafts                   string   `json:"promote_drafts"`
@@ -318,6 +336,8 @@ type ReviewSettings struct {
 	Command                         string   `json:"command"`
 	QuietSeconds                    int      `json:"quiet_seconds"`
 	HoldAskAfterSeconds             int      `json:"hold_ask_after_seconds"`
+	ReopenCap                       int      `json:"reopen_cap"`
+	ResolvedReplies                 string   `json:"resolved_replies,omitempty"`
 	Trust                           string   `json:"trust"`
 	Logins                          []string `json:"logins,omitempty"`
 	TrustedBots                     []string `json:"trusted_bots"`
@@ -333,8 +353,16 @@ type ReviewSettings struct {
 	AIReviewerCheckRuns bool                `json:"ai_reviewer_check_runs,omitempty"`
 }
 
+// ResolvedRepliesMode is review.resolved_replies with the stored empty default read as ignore.
+func (s ReviewSettings) ResolvedRepliesMode() string {
+	if s.ResolvedReplies == "" {
+		return ResolvedRepliesIgnore
+	}
+	return s.ResolvedReplies
+}
+
 func DefaultReviewSettings() ReviewSettings {
-	return ReviewSettings{ReadyRequires: ReadyRequiresChecks, PromoteDrafts: PromoteDraftsOff, Resolve: ResolveAll, ChangesRequested: true, Command: "/metronome fix", QuietSeconds: 600, HoldAskAfterSeconds: 1800, Trust: "auto", TrustedBots: []string{}, RequiredAIReviewers: []string{}, FallbackApprovers: []string{}}
+	return ReviewSettings{ReadyRequires: ReadyRequiresChecks, PromoteDrafts: PromoteDraftsOff, Resolve: ResolveAll, ChangesRequested: true, Command: "/metronome fix", QuietSeconds: 600, HoldAskAfterSeconds: 1800, ReopenCap: DefaultReopenCap, Trust: "auto", TrustedBots: []string{}, RequiredAIReviewers: []string{}, FallbackApprovers: []string{}}
 }
 
 func NormalizeBotLogin(login string) string {
@@ -418,6 +446,8 @@ type PartialReviewSettings struct {
 	Command                         *string      `json:"command,omitempty"`
 	QuietSeconds                    *int         `json:"quiet_seconds,omitempty"`
 	HoldAskAfterSeconds             *int         `json:"hold_ask_after_seconds,omitempty"`
+	ReopenCap                       *int         `json:"reopen_cap,omitempty"`
+	ResolvedReplies                 *string      `json:"resolved_replies,omitempty"`
 	Trust                           *string      `json:"trust,omitempty"`
 	Logins                          *[]string    `json:"logins,omitempty"`
 	TrustedBots                     *[]string    `json:"trusted_bots,omitempty"`
@@ -704,6 +734,23 @@ func (p PartialReviewSettings) MergeWith(settings ReviewSettings, issues *valida
 	}
 	if p.HoldAskAfterSeconds != nil {
 		settings.HoldAskAfterSeconds = *p.HoldAskAfterSeconds
+	}
+	if p.ReopenCap != nil {
+		if limit := *p.ReopenCap; limit >= MinReopenCap && limit <= MaxReopenCap {
+			settings.ReopenCap = limit
+		} else if issues.Add(validation.Path(path, "reopen_cap"), fail(CodeInvalid, "review reopen_cap must be between %d and %d", MinReopenCap, MaxReopenCap)) {
+			return settings
+		}
+	}
+	if p.ResolvedReplies != nil {
+		switch *p.ResolvedReplies {
+		case "", ResolvedRepliesIgnore, ResolvedRepliesPoller, ResolvedRepliesAny:
+			settings.ResolvedReplies = *p.ResolvedReplies
+		default:
+			if issues.Add(validation.Path(path, "resolved_replies"), fail(CodeInvalid, "review resolved_replies must be ignore, poller or any")) {
+				return settings
+			}
+		}
 	}
 	if p.Trust != nil {
 		settings.Trust = *p.Trust

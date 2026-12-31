@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"container/heap"
 	"fmt"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -458,57 +459,58 @@ type Slice struct {
 	BranchUpdates         int      `json:"branch_updates,omitempty"`
 	PermissionReworkBases []string `json:"permission_rework_bases,omitempty"`
 
-	ReviewRequestIDs    []string         `json:"review_request_ids,omitempty"`
-	PendingReplies      []PendingReplies `json:"pending_replies,omitempty"`
-	ReviewHandled       []string         `json:"review_handled,omitempty"`
-	CarriedCommands     []string         `json:"carried_commands,omitempty"`
-	ReviewReplies       []string         `json:"review_replies,omitempty"`
-	ReviewAnswered      []AnsweredThread `json:"review_answered,omitempty"`
-	ReworkAt            time.Time        `json:"rework_at,omitzero"`
-	ReviewTrigger       string           `json:"review_trigger,omitempty"`
-	ReworkBy            string           `json:"rework_by,omitempty"`
-	ReviewComments      []ReviewComment  `json:"review_comments,omitempty"`
-	Adopted             *AdoptedPR       `json:"adopted,omitempty"`
-	Workstream          string           `json:"workstream"`
-	ID                  string           `json:"id"`
-	ItemID              string           `json:"item_id"`
-	Seq                 int              `json:"seq"`
-	Title               string           `json:"title"`
-	Repo                string           `json:"repo"`
-	Criteria            []string         `json:"criteria"`
-	Approvers           []string         `json:"approvers"`
-	After               []string         `json:"after,omitempty"`
-	WaitsOn             []string         `json:"waits_on,omitempty"`
-	Release             bool             `json:"release,omitempty"`
-	ReleasePending      bool             `json:"release_pending,omitempty"`
-	Released            bool             `json:"released,omitempty"`
-	ReleaseRunID        string           `json:"release_run,omitempty"`
-	LastRelease         *ReleaseOutcome  `json:"last_release,omitempty"`
-	ReleaseFailure      string           `json:"release_failure,omitempty"`
-	PlannedRelease      string           `json:"planned_release,omitempty"`
-	WaitsFor            []string         `json:"waits_for,omitempty"`
-	Status              SliceStatus      `json:"status"`
-	HoldsExecute        bool             `json:"holds_execute"`
-	HoldsReview         bool             `json:"holds_review"`
-	Rework              bool             `json:"rework"`
-	Resume              string           `json:"resume,omitempty"`
-	ReworkReason        string           `json:"rework_reason,omitempty"`
-	ReworkEvent         string           `json:"rework_event,omitempty"`
-	FailedHead          string           `json:"failed_head,omitempty"`
-	ChangesRequestedBy  string           `json:"changes_requested_by,omitempty"`
-	LastRunID           string           `json:"last_run_id,omitempty"`
-	Front               bool             `json:"front"`
-	RunID               string           `json:"run_id,omitempty"`
-	StalledAt           time.Time        `json:"stalled_at,omitzero"`
-	SubmittedAt         time.Time        `json:"submitted_at,omitzero"`
-	SubmittedHead       string           `json:"submitted_head,omitempty"`
-	Branch              string           `json:"branch,omitempty"`
-	Version             int              `json:"version"`
-	PR                  *PR              `json:"pr,omitempty"`
-	MergeAsk            *Flag            `json:"merge_ask,omitempty"`
-	MergeHold           *MergeHold       `json:"merge_hold,omitempty"`
-	MergeHoldRecheck    bool             `json:"merge_hold_recheck,omitempty"`
-	MergeHoldBypassHead string           `json:"-"`
+	ReviewRequestIDs    []string                `json:"review_request_ids,omitempty"`
+	PendingReplies      []PendingReplies        `json:"pending_replies,omitempty"`
+	ReviewHandled       []string                `json:"review_handled,omitempty"`
+	CarriedCommands     []string                `json:"carried_commands,omitempty"`
+	ReviewReplies       []string                `json:"review_replies,omitempty"`
+	ReviewAnswered      []AnsweredThread        `json:"review_answered,omitempty"`
+	ThreadReopens       map[string]ThreadReopen `json:"thread_reopens,omitempty"`
+	ReworkAt            time.Time               `json:"rework_at,omitzero"`
+	ReviewTrigger       string                  `json:"review_trigger,omitempty"`
+	ReworkBy            string                  `json:"rework_by,omitempty"`
+	ReviewComments      []ReviewComment         `json:"review_comments,omitempty"`
+	Adopted             *AdoptedPR              `json:"adopted,omitempty"`
+	Workstream          string                  `json:"workstream"`
+	ID                  string                  `json:"id"`
+	ItemID              string                  `json:"item_id"`
+	Seq                 int                     `json:"seq"`
+	Title               string                  `json:"title"`
+	Repo                string                  `json:"repo"`
+	Criteria            []string                `json:"criteria"`
+	Approvers           []string                `json:"approvers"`
+	After               []string                `json:"after,omitempty"`
+	WaitsOn             []string                `json:"waits_on,omitempty"`
+	Release             bool                    `json:"release,omitempty"`
+	ReleasePending      bool                    `json:"release_pending,omitempty"`
+	Released            bool                    `json:"released,omitempty"`
+	ReleaseRunID        string                  `json:"release_run,omitempty"`
+	LastRelease         *ReleaseOutcome         `json:"last_release,omitempty"`
+	ReleaseFailure      string                  `json:"release_failure,omitempty"`
+	PlannedRelease      string                  `json:"planned_release,omitempty"`
+	WaitsFor            []string                `json:"waits_for,omitempty"`
+	Status              SliceStatus             `json:"status"`
+	HoldsExecute        bool                    `json:"holds_execute"`
+	HoldsReview         bool                    `json:"holds_review"`
+	Rework              bool                    `json:"rework"`
+	Resume              string                  `json:"resume,omitempty"`
+	ReworkReason        string                  `json:"rework_reason,omitempty"`
+	ReworkEvent         string                  `json:"rework_event,omitempty"`
+	FailedHead          string                  `json:"failed_head,omitempty"`
+	ChangesRequestedBy  string                  `json:"changes_requested_by,omitempty"`
+	LastRunID           string                  `json:"last_run_id,omitempty"`
+	Front               bool                    `json:"front"`
+	RunID               string                  `json:"run_id,omitempty"`
+	StalledAt           time.Time               `json:"stalled_at,omitzero"`
+	SubmittedAt         time.Time               `json:"submitted_at,omitzero"`
+	SubmittedHead       string                  `json:"submitted_head,omitempty"`
+	Branch              string                  `json:"branch,omitempty"`
+	Version             int                     `json:"version"`
+	PR                  *PR                     `json:"pr,omitempty"`
+	MergeAsk            *Flag                   `json:"merge_ask,omitempty"`
+	MergeHold           *MergeHold              `json:"merge_hold,omitempty"`
+	MergeHoldRecheck    bool                    `json:"merge_hold_recheck,omitempty"`
+	MergeHoldBypassHead string                  `json:"-"`
 	mergeHoldHandoff    *MergeHold
 	LastMergeAskID      string `json:"last_merge_ask_id,omitempty"`
 	LastReviewAskID     string `json:"last_review_ask_id,omitempty"`
@@ -951,11 +953,18 @@ func (s *State) sliceHistory(sl *Slice, recorded *ReviewSettings) SliceHistory {
 			RunWindows: slices.Clone(sl.RunWindows),
 			Repo:       sl.PR.Repo, Number: sl.PR.Number, HeadSHA: sl.PR.HeadSHA, FirstSeenAt: sl.PR.FirstSeenAt,
 			Cutoff: sl.ReworkAt, SliceID: sl.ID, Approvers: slices.Clone(sl.Approvers),
-			Handled: slices.Clone(sl.ReviewHandled), Replies: slices.Clone(sl.ReviewReplies), Answered: slices.Clone(sl.ReviewAnswered), Live: true,
+			Handled: slices.Clone(sl.ReviewHandled), Replies: slices.Clone(sl.ReviewReplies), Answered: slices.Clone(sl.ReviewAnswered), ThreadReopens: maps.Clone(sl.ThreadReopens), Live: true,
 			Settings: s.liveReviewSettings(sl),
+		}
+		if it := s.Items[sl.ItemID]; it != nil {
+			scope.ItemOwner = it.Owner
 		}
 		if recorded != nil {
 			scope.Settings = recorded.clone()
+			if scope.Settings.ReopenCap == 0 {
+				// A snapshot recorded before the cap existed decodes it as zero, which would read as uncapped.
+				scope.Settings.ReopenCap = DefaultReopenCap
+			}
 			if scope.Settings.TrustedBots == nil {
 				scope.Settings.TrustedBots = []string{}
 			}

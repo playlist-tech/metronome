@@ -268,6 +268,8 @@ word) against the CLI dispatch switch, so the subcommand shown is informational 
 | `POST /v1/github/hold-ask` | none | none | poller | GitHub poller fact recorder: an agent must not be able to claim a merge, a green head or any PR fact the poller observes; gated by CheckGitHubWrite or the github permission |
 | `POST /v1/github/triage-ask` | none | none | poller | GitHub poller fact recorder: an agent must not be able to claim a merge, a green head or any PR fact the poller observes; gated by CheckGitHubWrite or the github permission |
 | `POST /v1/github/triage-ask-cleared` | none | none | poller | GitHub poller fact recorder: an agent must not be able to claim a merge, a green head or any PR fact the poller observes; gated by CheckGitHubWrite or the github permission |
+| `POST /v1/github/review-thread-reopened` | none | none | poller | GitHub poller fact recorder: an agent must not be able to claim a merge, a green head or any PR fact the poller observes; gated by CheckGitHubWrite or the github permission |
+| `POST /v1/github/review-reopen-ask-cleared` | none | none | poller | GitHub poller fact recorder: an agent must not be able to claim a merge, a green head or any PR fact the poller observes; gated by CheckGitHubWrite or the github permission |
 | `POST /v1/github/review-read` | none | none | poller | GitHub poller fact recorder: an agent must not be able to claim a merge, a green head or any PR fact the poller observes; gated by CheckGitHubWrite or the github permission |
 | `POST /v1/github/{event}` | none | none | poller | GitHub poller fact recorder: an agent must not be able to claim a merge, a green head or any PR fact the poller observes; gated by CheckGitHubWrite or the github permission |
 

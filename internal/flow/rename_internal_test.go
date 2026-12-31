@@ -535,7 +535,7 @@ func renameFieldClassification() map[string]string {
 			PRObservation.State PRRouted.Base PRRouted.Head PRRouted.Teams[]
 			PRUnroutable.Reason PartialMergeSettings.Approvers[] PartialMergeSettings.AutoMergeDelay PartialMergeSettings.ClassicProtection PartialMergeSettings.OnRedBeforeApproval PartialMergeSettings.OnOptionalRed PartialMergeSettings.ReworkBudgetWindow PartialMergeSettings.HoldTimeout PartialBranchCheck.Grace
 			PartialMergeSettings.OnBehind PartialMergeSettings.OnConflict PartialMergeSettings.OnRedAfterApproval PartialMergeSettings.UpdateBehind PartialReleaseSettings.ClaimTiers
-			PartialReviewSettings.ApprovalChecks[] PartialReviewSettings.CICommandPrefixes[] PartialReviewSettings.NoFindingsPatterns[] PartialReviewSettings.FallbackApprovers[] PartialReviewSettings.Logins[] PartialReviewSettings.PromoteDrafts PartialReviewSettings.PromotionFailures PartialReviewSettings.Resolve PartialReviewSettings.ReadyRequires PartialReviewSettings.RequiredAIReviewers[]
+			PartialReviewSettings.ApprovalChecks[] PartialReviewSettings.CICommandPrefixes[] PartialReviewSettings.NoFindingsPatterns[] PartialReviewSettings.FallbackApprovers[] PartialReviewSettings.Logins[] PartialReviewSettings.PromoteDrafts PartialReviewSettings.PromotionFailures PartialReviewSettings.Resolve PartialReviewSettings.ResolvedReplies PartialReviewSettings.ReadyRequires PartialReviewSettings.RequiredAIReviewers[]
 			PartialReviewSettings.AIReviewerAliases{key} PartialReviewSettings.AIReviewerAliases{value}[]
 			PartialReviewSettings.Trust PartialReviewSettings.TrustedBots[] PendingReplies.Head PendingReplies.RunID
 			PendingReplies.StartHead PlanAmend.Approver PlanAmend.Flag PlanAmend.Phase
@@ -551,9 +551,9 @@ func renameFieldClassification() map[string]string {
 			ReadinessActor.Name ReadinessActor.Role ReadinessAlert.Check ReadinessCase.ItemID ReadinessCase.Kind ReadinessCase.SliceID ReadinessCase.Status
 			ReleaseWait.Runner ReviewComment.Author ReviewComment.ID ReviewComment.Kind
 			ReviewComment.Path ReviewHold.Head ReviewHold.Kind PromotionFailure.Head PromotionFailure.Path ReviewReply.Comment
-			ReviewScope.Approvers[] ReviewScope.Handled[] ReviewScope.HeadSHA ReviewScope.Owned[]
-			AnsweredThread.Reply AnsweredThread.Thread ReviewScope.Replies[] ReviewScope.SliceID ReviewScope.Stored[] ReviewSettings.ApprovalChecks[] ReviewSettings.CICommandPrefixes[] ReviewSettings.NoFindingsPatterns[] ReviewSettings.FallbackApprovers[]
-			ReviewSettings.Logins[] ReviewSettings.PromoteDrafts ReviewSettings.PromotionFailures ReviewSettings.Resolve ReviewSettings.ReadyRequires ReviewSettings.RequiredAIReviewers[] ReviewSettings.Trust
+			ReviewScope.Approvers[] ReviewScope.Handled[] ReviewScope.HeadSHA ReviewScope.ItemOwner ReviewScope.Owned[]
+			AnsweredThread.Reply AnsweredThread.Thread Slice.ThreadReopens{key} Slice.ThreadReopens{value}{struct} ThreadReopen.AskCommentID ThreadReopen.AskFlagID ThreadReopen.CommentID ReviewScope.Replies[] ReviewScope.ThreadReopens{key} ReviewScope.ThreadReopens{value}{struct} ReviewScope.SliceID ReviewScope.Stored[] ReviewSettings.ApprovalChecks[] ReviewSettings.CICommandPrefixes[] ReviewSettings.NoFindingsPatterns[] ReviewSettings.FallbackApprovers[]
+			ReviewSettings.Logins[] ReviewSettings.PromoteDrafts ReviewSettings.PromotionFailures ReviewSettings.Resolve ReviewSettings.ResolvedReplies ReviewSettings.ReadyRequires ReviewSettings.RequiredAIReviewers[] ReviewSettings.Trust
 			ReviewSettings.AIReviewerAliases{key} ReviewSettings.AIReviewerAliases{value}[]
 			ReviewSettings.TrustedBots[] Rule.ID Rule.Owner Rule.Trigger
 			Rule.Workstream Rule.keys[] RuleMatch.Rule RuleMatch.Workstream

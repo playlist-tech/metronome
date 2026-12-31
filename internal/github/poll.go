@@ -612,6 +612,10 @@ func (p Poller) follow(ctx context.Context, sl flow.Slice, waiters map[string][]
 		res.Notes = append(res.Notes, sl.ID+": PR unavailable; review replies deferred")
 	}
 	wroteReplies := false
+	// Under review.resolved_replies ignore, the default, resolved threads stay answered and
+	// nothing below reads, counts or reopens them.
+	reopens := review.ResolvedReplies == flow.ResolvedRepliesPoller || review.ResolvedReplies == flow.ResolvedRepliesAny
+	reopened := false
 	if ok && snap != nil && held == nil {
 		needsCurrent := p.Reviews != nil && len(sl.PendingReplies) > 0
 		if open {
@@ -630,6 +634,10 @@ func (p Poller) follow(ctx context.Context, sl flow.Slice, waiters map[string][]
 			if !refresh() {
 				return
 			}
+		}
+		if reopens && open && read.Activity != nil && (read.capturedStage == readNone || read.captured) {
+			p.reopenThreads(ctx, sl, snap, &read, res)
+			reopened = true
 		}
 	}
 	if ok && open {
@@ -651,6 +659,19 @@ func (p Poller) follow(ctx context.Context, sl flow.Slice, waiters map[string][]
 		if p.Reviews != nil && ((approved && !snap.Draft) || heldThreads || inReview || (recovering && sl.TracksReviewCommands(snap.Repo, snap.Number)) || (wroteReplies && usesReviews)) {
 			capture(readFull)
 			p.readActivity(ctx, snap, &read, readFull)
+		}
+		if reopens && !reopened && !snap.Draft && p.Reviews != nil && (approved || (sameHead && (held != nil || triageEligible(sl, review)))) {
+			// Approved, ready-for-review-held and triaged slices can start rework from pushback on
+			// a thread the poller resolved without reaching the tracked-command reopen above, so
+			// that pushback is counted toward the reopen cap here before anything acts on it.
+			p.readActivity(ctx, snap, &read, readFull)
+			if read.Activity != nil && read.Err == nil {
+				p.reopenThreads(ctx, sl, snap, &read, res)
+				reopened = true
+				if !refresh() {
+					return
+				}
+			}
 		}
 		if usesReviews {
 			p.completeReviews(ctx, snap, &read, &coverage)

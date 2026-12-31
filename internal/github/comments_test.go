@@ -788,3 +788,83 @@ func TestCommandTriggersSkipConsumedCommands(t *testing.T) {
 		}
 	}
 }
+
+func TestCommandsToRecordScansPollerResolvedThreads(t *testing.T) {
+	_, sl, snap := commandGapFixture()
+	sl.PR.Repo, sl.PR.Number = snap.Repo, snap.Number
+	floor := sl.PR.FirstSeenAt.Add(time.Minute)
+	sl.CommandTracking = &flow.CommandTracking{Repo: snap.Repo, Number: snap.Number, Since: floor}
+	thread := func(id, resolver string) Thread {
+		return Thread{ID: id, Path: "app.go", Line: 3, Resolved: true, ResolvedBy: resolver, ResolverType: "Bot", Comments: []Comment{
+			gapFixtureComment(id+"-open", "Please add a test", floor.Add(time.Second)),
+			{ID: id + "-reply", Author: Author{Login: "example[bot]", Bot: true}, Body: "Added.\n" + replyMarker + " r1 " + id + "-open -->", CreatedAt: floor.Add(2 * time.Second)},
+			gapFixtureComment(id+"-command", "/metronome fix\nStill missing", floor.Add(3*time.Second)),
+		}}
+	}
+	settled := thread("settled", "acme")
+	settled.ResolverType = "User"
+	activity := &Activity{Visibility: "PRIVATE", Viewer: "example[bot]", Threads: []Thread{thread("poller", "example[bot]"), settled}}
+	canWrite := func(string) (bool, error) { return true, nil }
+	// Under ignore, the default, a resolved thread is not scanned, exactly as before reopening existed.
+	if commands, err := commandsToRecord(sl, flow.DefaultReviewSettings(), activity, false, canWrite); err != nil || len(commands) != 0 {
+		t.Fatalf("under ignore a command in a resolved thread was recorded: %+v %v", commands, err)
+	}
+	settings := flow.DefaultReviewSettings()
+	settings.ResolvedReplies = flow.ResolvedRepliesAny
+	if commands, err := commandsToRecord(sl, settings, activity, false, canWrite); err != nil || len(commands) != 2 {
+		t.Fatalf("under any a command in a resolved thread was not recorded whoever resolved it: %+v %v", commands, err)
+	}
+	settings.ResolvedReplies = flow.ResolvedRepliesPoller
+	commands, err := commandsToRecord(sl, settings, activity, false, canWrite)
+	if err != nil || len(commands) != 1 || commands[0].CommandID != "poller-command" || commands[0].EntryID != "poller" || commands[0].Kind != "thread" {
+		t.Fatalf("a command in a poller-resolved thread was not recorded, or a settled one was: %+v %v", commands, err)
+	}
+	commands, err = commandsToRecord(sl, settings, activity, true, canWrite)
+	if err != nil || len(commands) != 2 {
+		t.Fatalf("including resolved threads gave %+v %v", commands, err)
+	}
+}
+
+func TestCommandsToRecordSkipsReopenCappedThreads(t *testing.T) {
+	_, sl, snap := commandGapFixture()
+	sl.PR.Repo, sl.PR.Number = snap.Repo, snap.Number
+	floor := sl.PR.FirstSeenAt.Add(time.Minute)
+	sl.CommandTracking = &flow.CommandTracking{Repo: snap.Repo, Number: snap.Number, Since: floor}
+	thread := func(id string) Thread {
+		return Thread{ID: id, Path: "app.go", Line: 3, Resolved: true, ResolvedBy: "example[bot]", ResolverType: "Bot", Comments: []Comment{
+			gapFixtureComment(id+"-open", "Please add a test", floor.Add(time.Second)),
+			{ID: id + "-reply", Author: Author{Login: "example[bot]", Bot: true}, Body: "Added.\n" + replyMarker + " r1 " + id + "-open -->", CreatedAt: floor.Add(2 * time.Second)},
+			gapFixtureComment(id+"-command", "/metronome fix\nStill missing", floor.Add(3*time.Second)),
+		}}
+	}
+	settings := flow.DefaultReviewSettings()
+	settings.QuietSeconds = 0
+	sl.ThreadReopens = map[string]flow.ThreadReopen{"capped": {Count: settings.ReopenCap}}
+	canWrite := func(string) (bool, error) { return true, nil }
+	// Under ignore, the default, the reopen cap has no effect: resolved threads are skipped
+	// unless resolved threads are included, and then every one is scanned.
+	for includeResolved, want := range map[bool]int{false: 0, true: 2} {
+		activity := &Activity{Visibility: "PRIVATE", Viewer: "example[bot]", Threads: []Thread{thread("capped"), thread("open")}}
+		if commands, err := commandsToRecord(sl, settings, activity, includeResolved, canWrite); err != nil || len(commands) != want {
+			t.Fatalf("under ignore, includeResolved %v: %+v %v, want %d commands", includeResolved, commands, err, want)
+		}
+	}
+	settings.ResolvedReplies = flow.ResolvedRepliesPoller
+	for _, includeResolved := range []bool{false, true} {
+		activity := &Activity{Visibility: "PRIVATE", Viewer: "example[bot]", Threads: []Thread{thread("capped"), thread("open")}}
+		commands, err := commandsToRecord(sl, settings, activity, includeResolved, canWrite)
+		if err != nil || len(commands) != 1 || commands[0].CommandID != "open-command" {
+			t.Fatalf("includeResolved %v: a command in a reopen-capped thread was recorded, or an uncapped one was not: %+v %v", includeResolved, commands, err)
+		}
+	}
+	activity := &Activity{Visibility: "PRIVATE", Viewer: "example[bot]", Threads: []Thread{thread("capped")}}
+	commands, err := commandsToRecord(sl, settings, activity, false, canWrite)
+	if err != nil || len(commands) != 0 {
+		t.Fatalf("capped thread recorded %+v %v", commands, err)
+	}
+	sl.ReviewCommands = commands
+	action, _, _, err := ReviewTrigger(sl, settings, activity, snap, floor.Add(time.Hour), nil)
+	if err != nil || action != nil {
+		t.Fatalf("a command in a reopen-capped thread started rework: %+v %v", action, err)
+	}
+}

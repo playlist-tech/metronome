@@ -49,7 +49,10 @@ type Thread struct {
 	ID, Path           string
 	Line, OriginalLine int
 	Resolved, Outdated bool
-	Comments           []Comment
+	ResolvedBy         string
+	// ResolverType is the GraphQL actor type of ResolvedBy ("Bot" or "User"); empty when unreported.
+	ResolverType string
+	Comments     []Comment
 }
 type ReviewBody struct {
 	Comment
@@ -83,7 +86,7 @@ func (c connection[T]) truncated() bool {
 
 const commentFields = `id url body createdAt author { login __typename }`
 const pageFields = `totalCount pageInfo { hasNextPage hasPreviousPage }`
-const activityQuery = `query($owner:String!,$name:String!,$number:Int!){viewer{login} repository(owner:$owner,name:$name){visibility pullRequest(number:$number){reviewDecision headRefOid reviewThreads(first:100){` + pageFields + ` nodes{id path line originalLine isResolved isOutdated comments(first:100){` + pageFields + ` nodes{` + commentFields + `}}}} comments(last:100){` + pageFields + ` nodes{` + commentFields + `}} reviews(last:100){` + pageFields + ` nodes{id url body submittedAt state commit{oid} author{login __typename}}} author{login __typename}}}}`
+const activityQuery = `query($owner:String!,$name:String!,$number:Int!){viewer{login} repository(owner:$owner,name:$name){visibility pullRequest(number:$number){reviewDecision headRefOid reviewThreads(first:100){` + pageFields + ` nodes{id path line originalLine isResolved resolvedBy{login __typename} isOutdated comments(first:100){` + pageFields + ` nodes{` + commentFields + `}}}} comments(last:100){` + pageFields + ` nodes{` + commentFields + `}} reviews(last:100){` + pageFields + ` nodes{id url body submittedAt state commit{oid} author{login __typename}}} author{login __typename}}}}`
 
 func ParseActivity(data []byte) (*Activity, error) {
 	wire, err := parseActivityPage(data)
@@ -378,21 +381,23 @@ func openedByBot(thread Thread, settings flow.ReviewSettings) bool {
 	})
 }
 
-func answeredOpen(thread Thread, answered []flow.AnsweredThread, reopens func(Comment) (bool, error)) (bool, error) {
-	if thread.Resolved {
+func answeredOpen(thread Thread, answered []flow.AnsweredThread, settings flow.ReviewSettings, viewer string, reopens func(Comment) (bool, error)) (bool, error) {
+	if settledResolved(thread, settings, viewer) {
 		return false, nil
 	}
-	entry := slices.IndexFunc(answered, func(a flow.AnsweredThread) bool { return a.Thread == thread.ID })
-	if entry < 0 {
-		return false, nil
+	reply := -1
+	eligible := reopenEligible(thread, settings, viewer)
+	if eligible {
+		reply = latestOwnReply(thread, viewer)
+	} else if entry := slices.IndexFunc(answered, func(a flow.AnsweredThread) bool { return a.Thread == thread.ID }); entry >= 0 {
+		reply = slices.IndexFunc(thread.Comments, func(c Comment) bool { return c.ID == answered[entry].Reply })
 	}
-	reply := slices.IndexFunc(thread.Comments, func(c Comment) bool { return c.ID == answered[entry].Reply })
 	if reply < 0 {
 		return false, nil
 	}
 	at := thread.Comments[reply].CreatedAt
 	for index, comment := range thread.Comments {
-		if index == reply || comment.CreatedAt.Before(at) {
+		if index == reply || comment.CreatedAt.Before(at) || (eligible && !comment.CreatedAt.After(at)) {
 			continue
 		}
 		if ok, err := reopens(comment); ok || err != nil {
@@ -521,7 +526,10 @@ func commandsToRecord(sl flow.Slice, settings flow.ReviewSettings, activity *Act
 		return nil
 	}
 	for _, thread := range activity.Threads {
-		if thread.Resolved && !includeResolved {
+		if !includeResolved && settledResolved(thread, settings, activity.Viewer) {
+			continue
+		}
+		if reopenCapped(sl, settings, thread, activity.Viewer) {
 			continue
 		}
 		for _, comment := range thread.Comments {
@@ -729,7 +737,7 @@ func reviewTrigger(sl flow.Slice, settings flow.ReviewSettings, activity *Activi
 		return matched && comment.ID == command.ID
 	}
 	entries, bareCommand, err := collectReviewEntries(sl, settings, activity, canWrite, reviewEntryScope{
-		owned: owned, head: snap.HeadSHA, floor: floor, consider: consider, openThread: openThread, cover: cover,
+		owned: owned, head: snap.HeadSHA, floor: floor, consider: consider, openThread: openThread, cover: cover, owner: owner,
 	})
 	if err != nil {
 		return nil, nil, nil, err
@@ -865,6 +873,8 @@ type reviewEntryScope struct {
 	cover         approvalCover
 	verdicts      map[string]verdictFeedback
 	ignoreChecked bool
+	// owner is the item owner, whose comments answer a resolved thread rather than reopen it.
+	owner string
 }
 
 func collectReviewEntries(sl flow.Slice, settings flow.ReviewSettings, activity *Activity, canWrite func(string) (bool, error), scope reviewEntryScope) ([]reviewEntry, flow.ReviewComment, error) {
@@ -874,7 +884,7 @@ func collectReviewEntries(sl flow.Slice, settings flow.ReviewSettings, activity 
 	verdicts := scope.verdicts
 	if verdicts == nil {
 		var err error
-		if verdicts, err = verdictFeedbacks(activity, settings, sl, scope.head, canWrite); err != nil {
+		if verdicts, err = verdictFeedbacks(activity, settings, sl, scope.owner, scope.head, canWrite); err != nil {
 			return nil, bareCommand, err
 		}
 	}
@@ -882,16 +892,21 @@ func collectReviewEntries(sl flow.Slice, settings flow.ReviewSettings, activity 
 		return scope.owned[comment.ID] || (live && comment.CreatedAt.After(scope.cutoff))
 	}
 	for _, thread := range activity.Threads {
-		if thread.Resolved {
+		if settledResolved(thread, settings, activity.Viewer) {
 			continue
 		}
-		answered, err := answeredOpen(thread, sl.ReviewAnswered, func(comment Comment) (bool, error) {
+		answered, err := answeredOpen(thread, sl.ReviewAnswered, settings, activity.Viewer, func(comment Comment) (bool, error) {
+			if thread.Resolved {
+				// A resolved thread that is not settled is reopen-eligible: only the pushback
+				// that would reopen it on GitHub makes it feedback again.
+				return threadPushback(comment, settings, sl, scope.owner, activity, canWrite)
+			}
 			return Counted(comment, settings, sl, activity, canWrite)
 		})
 		if err != nil {
 			return nil, bareCommand, err
 		}
-		if answered {
+		if answered || reopenCapped(sl, settings, thread, activity.Viewer) {
 			continue
 		}
 		var entry flow.ReviewComment
@@ -973,7 +988,14 @@ func collectReviewEntries(sl flow.Slice, settings flow.ReviewSettings, activity 
 		if matched, _ := commandBody(review.Body, settings.Command); (sl.Status == flow.SliceApproved && review.State == ReviewApproved && !matched) || scope.cover.coversApprovedBody(review, settings, scope.head) {
 			continue
 		}
-		if scope.ignoreChecked || ignoredReview(review, settings, activity) == "" {
+		ignored := ""
+		if !scope.ignoreChecked {
+			var err error
+			if ignored, err = ignoredReview(review, settings, sl, scope.owner, activity, canWrite); err != nil {
+				return nil, bareCommand, err
+			}
+		}
+		if ignored == "" {
 			if err := addComment(review.Comment, "review", review.CommitSHA == scope.head, false); err != nil {
 				return nil, bareCommand, err
 			}

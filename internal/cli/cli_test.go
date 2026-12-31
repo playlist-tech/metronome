@@ -26,8 +26,8 @@ type env = clienv.Env
 
 func TestWorkstreamInheritCLI(t *testing.T) {
 	env := clienv.NewEnv(t)
-	const wantText = "WORKSTREAM  READY  PLAN  EXECUTE  REVIEW  RELEASE  ADOPT LABEL  RUN AS  REVIEW TRIGGERS                                    MERGE                                                                                                                                PLAN GATE\n" +
-		"default     0/10   0/3   0/5      0/8     0/2      -            -       rc,/metronome fix,10m0s,auto,hold-ask-after:30m0s  rework,update,rerun_then_rework,approved,land_older_first=false,hold_timeout=4h0m0s,auto_tiers=[],approvers=,auto_merge_delay=10m0s  always\n"
+	const wantText = "WORKSTREAM  READY  PLAN  EXECUTE  REVIEW  RELEASE  ADOPT LABEL  RUN AS  REVIEW TRIGGERS                                                 MERGE                                                                                                                                PLAN GATE\n" +
+		"default     0/10   0/3   0/5      0/8     0/2      -            -       rc,/metronome fix,10m0s,auto,hold-ask-after:30m0s,reopen-cap:2  rework,update,rerun_then_rework,approved,land_older_first=false,hold_timeout=4h0m0s,auto_tiers=[],approvers=,auto_merge_delay=10m0s  always\n"
 	if text := env.OK("operator", "workstream", "list"); text != wantText {
 		t.Fatalf("workstream list = %q", text)
 	}
@@ -74,7 +74,7 @@ func TestHoldAskAfterCLI(t *testing.T) {
 func TestApprovalCoversBotSummariesListCLI(t *testing.T) {
 	env := clienv.NewEnv(t)
 	env.OK("operator", "workstream", "set", "default", "--changes-requested", "off", "--fix-command", "", "--quiet-period", "0s")
-	const triggersOff = "off,auto,hold-ask-after:30m0s"
+	const triggersOff = "off,auto,hold-ask-after:30m0s,reopen-cap:2"
 	off := env.OK("operator", "workstream", "list")
 	if fields := strings.Fields(strings.Split(off, "\n")[1]); len(fields) < 9 || fields[8] != triggersOff {
 		t.Fatalf("workstream list with all triggers off = %q", off)
@@ -2039,5 +2039,28 @@ func TestWorkstreamReworkStopFlags(t *testing.T) {
 	}
 	if output, _ := e.Run("operator", "help"); !strings.Contains(output, "--rework-run-cap N") || !strings.Contains(output, "--rework-budget-window DURATION") {
 		t.Fatal(output)
+	}
+}
+
+func TestWorkstreamReopenCapCLI(t *testing.T) {
+	env := clienv.NewEnv(t)
+	env.OK("operator", "workstream", "set", "default", "--reopen-cap", "5")
+	if text := env.OK("operator", "workstream", "list"); !strings.Contains(text, "reopen-cap:5") {
+		t.Fatal(text)
+	}
+	if text := env.OK("operator", "workstream", "show", "default"); !strings.Contains(text, "Reopen cap: 5 ("+flow.SettingSourceWorkstream+")\n") {
+		t.Fatal(text)
+	}
+	for _, bad := range []string{"0", "21"} {
+		if out, code := env.Run("operator", "workstream", "set", "default", "--reopen-cap", bad); code == 0 {
+			t.Fatalf("reopen-cap %s accepted: %s", bad, out)
+		}
+	}
+	env.OK("operator", "workstream", "set", "default", "--inherit", "review.reopen_cap")
+	if text := env.OK("operator", "workstream", "list"); !strings.Contains(text, "reopen-cap:2") {
+		t.Fatal(text)
+	}
+	if text := env.OK("operator", "workstream", "show", "default"); !strings.Contains(text, "Reopen cap: 2 ("+flow.SettingSourceBuiltIn+")\n") {
+		t.Fatal(text)
 	}
 }

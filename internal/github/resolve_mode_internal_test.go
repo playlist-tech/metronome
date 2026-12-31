@@ -153,3 +153,68 @@ func TestMergeGateAcceptsAnsweredThreadLeftOpen(t *testing.T) {
 		})
 	}
 }
+
+// Under review.resolved_replies poller or any, a resolved thread refuses the merge only while
+// it holds a reopening the poller counted for a comment later than Metronome's latest reply.
+// An untrusted comment, the PR author's thanks or pushback past the cap, none of which the
+// poller reopens, never refuses a merge on a thread GitHub shows resolved; under ignore, the
+// default, a resolved thread never does.
+func TestMergeGateFollowsCountedReopenings(t *testing.T) {
+	const thread = `"reviewThreads": { "totalCount": 1, "nodes": [{"id": "T1", "path": "app.go", "line": 1, "originalLine": 1, "isResolved": true, "resolvedBy": {"login": "maintainer", "__typename": "User"}, "isOutdated": false,
+		"comments": {"totalCount": 3, "nodes": [
+			{"id": "C1", "url": "https://example.com/C1", "body": "Add tests", "createdAt": "2026-12-01T16:00:00Z", "author": {"login": "rev", "__typename": "User"}},
+			{"id": "R1", "url": "https://example.com/R1", "body": "Addressed.\n\n<!-- metronome:reply R2 T1 -->", "createdAt": "2026-12-01T16:10:00Z", "author": {"login": "maintainer", "__typename": "User"}},
+			{"id": "C2", "url": "https://example.com/C2", "body": "Not quite", "createdAt": "2026-12-01T16:20:00Z", "author": {"login": "stranger", "__typename": "User"}}]}}]}`
+	counted := map[string]flow.ThreadReopen{"T1": {Count: 1, CommentID: "C2"}}
+	earlier := map[string]flow.ThreadReopen{"T1": {Count: 1, CommentID: "C1"}}
+	for _, test := range []struct {
+		name    string
+		mode    string
+		reopens map[string]flow.ThreadReopen
+		refused bool
+	}{
+		{name: "ignore with a recorded reopening", mode: "", reopens: counted},
+		{name: "poller, uncounted later comment", mode: flow.ResolvedRepliesPoller},
+		{name: "any, uncounted later comment", mode: flow.ResolvedRepliesAny},
+		{name: "poller, reopening counted before the latest reply", mode: flow.ResolvedRepliesPoller, reopens: earlier},
+		{name: "poller, counted reopening", mode: flow.ResolvedRepliesPoller, reopens: counted, refused: true},
+		{name: "any, counted reopening", mode: flow.ResolvedRepliesAny, reopens: counted, refused: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			puts := 0
+			gh := GH{Run: func(_ context.Context, args ...string) ([]byte, error) {
+				joined, fixture := strings.Join(args, " "), "pr_view"
+				for _, route := range [][2]string{{"isRequired", "graphql_required_checks"}, {"reviewThreads", "review_activity"}, {"mergeCommitAllowed", "graphql_merge_flags"}, {"/rules/branches/", "rules_branches"}, {"/branches/", "branches"}, {" PUT ", "merge_put"}} {
+					if args[0] != "pr" && fixture == "pr_view" && strings.Contains(joined, route[0]) {
+						fixture = route[1]
+					}
+				}
+				if fixture == "merge_put" {
+					puts++
+				}
+				data, err := os.ReadFile(filepath.Join("testdata", "merge", fixture+".json"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if fixture == "review_activity" {
+					data = []byte(strings.Replace(string(data), `"reviewThreads": { "totalCount": 0, "nodes": [] }`, thread, 1))
+				}
+				return data, nil
+			}}
+			target := MergeTarget{Host: "github.com", Repo: "acme/app", Number: 7, Head: mergeFixtureHead, Approvers: []string{"rev"}, ResolvedReplies: test.mode, ThreadReopens: test.reopens}
+			preview, err := gh.MergePreview(t.Context(), target)
+			if !test.refused {
+				if err != nil {
+					t.Fatal(err)
+				}
+				if out, err := gh.MergePR(t.Context(), target, preview); err != nil || !out.Merged || puts != 1 {
+					t.Fatalf("merge %+v %v puts %d", out, err, puts)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), "a review thread is unresolved") {
+				t.Fatalf("preview error %v, want the unresolved-thread refusal", err)
+			}
+		})
+	}
+}

@@ -22,7 +22,7 @@ func (l LiveReviews) LiveReviewEntries(ctx context.Context, scope flow.ReviewSco
 	if activity == nil || activity.Truncated {
 		return nil, ErrIncompleteActivity
 	}
-	sl := flow.Slice{RunWindows: scope.RunWindows, ID: scope.SliceID, Approvers: scope.Approvers, ReviewReplies: scope.Replies, ReviewHandled: scope.Handled, ReviewAnswered: scope.Answered,
+	sl := flow.Slice{RunWindows: scope.RunWindows, ID: scope.SliceID, Approvers: scope.Approvers, ReviewReplies: scope.Replies, ReviewHandled: scope.Handled, ReviewAnswered: scope.Answered, ThreadReopens: scope.ThreadReopens,
 		PR: &flow.PR{Repo: scope.Repo, Number: scope.Number, FirstSeenAt: scope.FirstSeenAt}}
 	owned := make(map[string]bool, len(scope.Owned))
 	for _, id := range scope.Owned {
@@ -30,7 +30,7 @@ func (l LiveReviews) LiveReviewEntries(ctx context.Context, scope flow.ReviewSco
 	}
 	canWrite := CachedReviewPermission(ctx, l.Source, scope.Repo, map[string]bool{})
 	entries, _, err := collectReviewEntries(sl, scope.Settings, activity, canWrite, reviewEntryScope{
-		owned: owned, head: scope.HeadSHA, cutoff: scope.Cutoff,
+		owned: owned, head: scope.HeadSHA, cutoff: scope.Cutoff, owner: scope.ItemOwner,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("check GitHub review permissions: %w", err)

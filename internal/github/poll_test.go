@@ -731,6 +731,8 @@ type fakeReviews struct {
 	decision                                    func() (string, bool)
 	activityErr, permissionErr                  error
 	commentErr, resolutionErr                   error
+	unresolveErr                                error
+	unresolutions                               int
 	threadBodies, conversationBodies            []string
 	reactionCalls                               map[string]int
 	reactionErr                                 error
@@ -796,8 +798,22 @@ func (source *fakeReviews) ResolveThread(_ context.Context, _ string, id string)
 	for index := range source.activity.Threads {
 		thread := &source.activity.Threads[index]
 		if thread.ID == id {
-			thread.Resolved = true
+			thread.Resolved, thread.ResolvedBy = true, source.activity.Viewer
 			source.resolutions++
+			return nil
+		}
+	}
+	return fmt.Errorf("unknown thread")
+}
+func (source *fakeReviews) UnresolveThread(_ context.Context, _ string, id string) error {
+	if source.unresolveErr != nil {
+		return source.unresolveErr
+	}
+	for index := range source.activity.Threads {
+		thread := &source.activity.Threads[index]
+		if thread.ID == id {
+			thread.Resolved, thread.ResolvedBy = false, ""
+			source.unresolutions++
 			return nil
 		}
 	}

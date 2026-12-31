@@ -64,6 +64,7 @@ func TestServeRestartWithChangedDefaultsWritesNoEvents(t *testing.T) {
 		want.Merge = flow.DefaultMergeSettings()
 		want.Merge.OnConflict, want.Merge.OnBehind, want.Merge.OnRedAfterApproval, want.Merge.UpdateBehind = "ignore", "ignore", "rework", "always"
 		want.Merge.LandOlderFirst, want.Merge.HoldTimeout = true, "5h0m0s"
+		want.Review.ReopenCap = flow.DefaultReopenCap
 		want.Release = flow.ReleaseSettings{ClaimTiers: "none", DeployRetryLimit: flow.DefaultDeployRetryLimit}
 		want.PlanGate = flow.PlanGate{Approval: "never"}
 		want.Limits = flow.StageLimits{Ready: 11, Plan: 4, Execute: 6, Review: 9, Release: 3}
@@ -78,7 +79,7 @@ func TestServeRestartWithChangedDefaultsWritesNoEvents(t *testing.T) {
 		}
 		var inherited []string
 		for field := range want.Sources {
-			if slices.Contains([]string{"merge.auto_tiers", "merge.approvers", "merge.auto_merge_delay", "merge.land_before_dependents", "merge.classic_protection", "merge.on_red_before_approval", "merge.on_optional_red", "merge.rework_run_cap", "merge.rework_budget", "merge.rework_budget_window", "release.slice_gate", "release.deploy", "release.deploy_retry_limit", "release.deploy_auto_run_again", "release.finish", "release.rollout_person_tiers", "release.cleanup_soak", "release.cleanup_to_top", "release.manual", "review.approval_covers_bot_summaries", "review.ai_reviewer_aliases", "review.ai_reviewer_check_runs", "review.approval_checks", "review.ci_command_prefixes", "review.no_findings_patterns", "review.promotion_failures", "review.promotion_failure_ask_after", "stages", "limits.refine"}, field) || strings.HasPrefix(field, "flow_health.") || strings.HasPrefix(field, "feature_flag.") || strings.HasPrefix(field, "branch_check.") || strings.HasPrefix(field, "recommendation.") || strings.HasPrefix(field, "routing.") {
+			if slices.Contains([]string{"merge.auto_tiers", "merge.approvers", "merge.auto_merge_delay", "merge.land_before_dependents", "merge.classic_protection", "merge.on_red_before_approval", "merge.on_optional_red", "merge.rework_run_cap", "merge.rework_budget", "merge.rework_budget_window", "release.slice_gate", "release.deploy", "release.deploy_retry_limit", "release.deploy_auto_run_again", "release.finish", "release.rollout_person_tiers", "release.cleanup_soak", "release.cleanup_to_top", "release.manual", "review.approval_covers_bot_summaries", "review.ai_reviewer_aliases", "review.ai_reviewer_check_runs", "review.approval_checks", "review.ci_command_prefixes", "review.no_findings_patterns", "review.promotion_failures", "review.promotion_failure_ask_after", "review.reopen_cap", "review.resolved_replies", "stages", "limits.refine"}, field) || strings.HasPrefix(field, "flow_health.") || strings.HasPrefix(field, "feature_flag.") || strings.HasPrefix(field, "branch_check.") || strings.HasPrefix(field, "recommendation.") || strings.HasPrefix(field, "routing.") {
 				want.Sources[field] = flow.SettingSourceBuiltIn
 				continue
 			}

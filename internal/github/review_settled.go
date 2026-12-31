@@ -130,19 +130,11 @@ func repliedThread(thread Thread, settings flow.ReviewSettings, sl flow.Slice, o
 }
 
 func openThread(thread Thread, settings flow.ReviewSettings, sl flow.Slice, owner string, snap *Snapshot, activity *Activity, canWrite func(string) (bool, error)) (*Comment, bool, error) {
-	if thread.Resolved || len(thread.Comments) == 0 {
+	if settledResolved(thread, settings, activity.Viewer) || len(thread.Comments) == 0 || reopenCapped(sl, settings, thread, activity.Viewer) {
 		return nil, false, nil
 	}
-	author := flow.NormalizeBotLogin(activity.Author.Login)
-	canAnswer := func(comment Comment) bool {
-		return isViewer(comment.Author, activity.Viewer) ||
-			(author != "" && author != "ghost" && author == flow.NormalizeBotLogin(comment.Author.Login))
-	}
-	isOwner := func(author Author) bool {
-		login := strings.ToLower(author.Login)
-		return author.Person && !author.Bot && login != "" && login != "ghost" &&
-			!strings.HasSuffix(login, "[bot]") && strings.EqualFold(login, owner)
-	}
+	canAnswer := func(comment Comment) bool { return answersThread(comment, activity) }
+	isOwner := func(author Author) bool { return ownerAuthor(author, owner) }
 	for _, comment := range thread.Comments {
 		if comment.CreatedAt.IsZero() {
 			return nil, false, errThreadTimestamp
@@ -188,10 +180,10 @@ func openThread(thread Thread, settings flow.ReviewSettings, sl flow.Slice, owne
 			return &opener, false, nil
 		}
 		for _, reply := range thread.Comments {
-			if !reply.CreatedAt.After(answered) || canAnswer(reply) || isOwner(reply.Author) {
+			if !reply.CreatedAt.After(answered) {
 				continue
 			}
-			reopens, err := Counted(reply, settings, sl, activity, canWrite)
+			reopens, err := threadPushback(reply, settings, sl, owner, activity, canWrite)
 			if err != nil {
 				return nil, false, err
 			}
@@ -202,6 +194,32 @@ func openThread(thread Thread, settings flow.ReviewSettings, sl flow.Slice, owne
 		return &opener, true, nil
 	}
 	return nil, false, nil
+}
+
+// answersThread reports whether a thread comment comes from someone whose comments answer a
+// review thread rather than dispute it: the poller viewer or the PR author.
+func answersThread(comment Comment, activity *Activity) bool {
+	author := flow.NormalizeBotLogin(activity.Author.Login)
+	return isViewer(comment.Author, activity.Viewer) ||
+		(author != "" && author != "ghost" && author == flow.NormalizeBotLogin(comment.Author.Login))
+}
+
+// ownerAuthor reports whether author is the item owner as a person.
+func ownerAuthor(author Author, owner string) bool {
+	login := strings.ToLower(author.Login)
+	return author.Person && !author.Bot && login != "" && login != "ghost" &&
+		!strings.HasSuffix(login, "[bot]") && strings.EqualFold(login, owner)
+}
+
+// threadPushback reports whether a thread comment that follows an answer counts against it:
+// a trusted (Counted) comment from someone other than the poller viewer, the PR author or the
+// item owner. Readiness, triage and reopening resolved threads all use it, so a comment that
+// reopens a thread on GitHub is exactly one that leaves the thread unanswered.
+func threadPushback(comment Comment, settings flow.ReviewSettings, sl flow.Slice, owner string, activity *Activity, canWrite func(string) (bool, error)) (bool, error) {
+	if answersThread(comment, activity) || ownerAuthor(comment.Author, owner) {
+		return false, nil
+	}
+	return Counted(comment, settings, sl, activity, canWrite)
 }
 
 func holdsFixCommand(thread Thread, settings flow.ReviewSettings, sl flow.Slice, snap *Snapshot, activity *Activity, canWrite func(string) (bool, error), canAnswer func(Comment) bool) (bool, error) {

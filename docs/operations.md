@@ -1708,3 +1708,23 @@ records a link by hand. To roll back across that event boundary, stop the upgrad
 pre-upgrade backup before starting the older binary, losing subsequent writes, including the hand-recorded links;
 upgrading again does not bring back links recorded after the backup.
 Stopping `serve` and restoring the backup is the only supported way across this boundary; removing the hand-recorded link from the stored state is not possible.
+
+### `review_thread_reopened`
+
+`review_thread_reopened` records a resolved review thread reopened after a trusted reviewer's later comment (thread ID and triggering comment ID), or, with `capped` set, the single owner ask raised when `review.reopen_cap` is reached. It is written only when a workstream sets `review.resolved_replies` to `poller` (threads the poller resolved) or `any` (any resolved thread); under the `ignore` default no poller writes it. Slice state gains a per-thread reopen count, so the cap survives replay. Upgrade readers before any workstream turns `review.resolved_replies` on. A binary without it fails to replay a log that holds it, so roll back only to a build that knows the event, or before the first reopening. `review.resolved_replies` and `review.reopen_cap` are new review settings; older settings events replay with `ignore` and the cap default of 2.
+
+Confirm the resolver shape before relying on `review.resolved_replies` in a GitHub App deployment. Nobody has yet
+checked against live GitHub which shape `PullRequestReviewThread.resolvedBy` takes when the app itself resolves a
+thread: a `Bot` with the bare slug, a `User` with the `slug[bot]` login, a `User` with the bare slug, or `null`.
+Metronome reads only `Bot`-typed resolvers, or a resolver login exactly equal to the poller's viewer login (including
+`slug[bot]`), as the poller; a `null` resolver and a `User` with the bare slug read as not the poller. So until the
+shape is confirmed the feature fails closed: under `poller` no thread the app resolved is reopened. `any` does not read
+the resolver to decide whether a thread can reopen, but check the shape before turning either mode on so poll health
+and the `poller` fallback behave as expected. Before turning `poller` or `any` on, resolve a thread as the app on a test
+pull request (for example on `acme/example`, by letting the poller resolve its own addressed reply), then query it with
+`gh api graphql -f query='query{repository(owner:"acme",name:"example"){pullRequest(number:1){reviewThreads(first:20){nodes{id isResolved resolvedBy{login __typename}}}}}}'`
+and confirm the thread's `resolvedBy` is `__typename` `Bot`, or a login equal to the poller's viewer login. If it
+comes back `null` or as a `User` with the app's bare slug, Metronome does not treat those threads as the poller's;
+the signal in poll health is the note "resolver of review thread ... is reported as user ..., the app's bare slug;
+reading it as that person, not the poller, and leaving the thread resolved".
+

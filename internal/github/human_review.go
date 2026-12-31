@@ -348,14 +348,14 @@ func reviewNotReady(reason string) HumanReviewResult {
 }
 
 func HumanReviewReadiness(settings flow.ReviewSettings, merge flow.MergeSettings, snap *Snapshot, read *ActivityRead) HumanReviewResult {
-	return humanReviewReadiness(settings, merge, snap, read, nil)
+	return humanReviewReadiness(settings, merge, snap, read, nil, nil)
 }
 
 func SliceHumanReviewReadiness(sl flow.Slice, settings flow.ReviewSettings, merge flow.MergeSettings, snap *Snapshot, read *ActivityRead) HumanReviewResult {
-	return humanReviewReadiness(settings, merge, snap, read, sl.ReviewAnswered)
+	return humanReviewReadiness(settings, merge, snap, read, sl.ReviewAnswered, sl.ThreadReopens)
 }
 
-func humanReviewReadiness(settings flow.ReviewSettings, merge flow.MergeSettings, snap *Snapshot, read *ActivityRead, answered []flow.AnsweredThread) HumanReviewResult {
+func humanReviewReadiness(settings flow.ReviewSettings, merge flow.MergeSettings, snap *Snapshot, read *ActivityRead, answered []flow.AnsweredThread, reopens map[string]flow.ThreadReopen) HumanReviewResult {
 	reviewableBehind := snap != nil && snap.behind() && merge.OnBehind == "update" && merge.UpdateBehind == "approved"
 	switch {
 	case snap == nil || snap.State != PROpen:
@@ -381,10 +381,7 @@ func humanReviewReadiness(settings flow.ReviewSettings, merge flow.MergeSettings
 		return reviewNotReady("review activity is for another head")
 	}
 	for _, thread := range activity.Threads {
-		if thread.Resolved || len(thread.Comments) == 0 {
-			continue
-		}
-		if open, _ := answeredOpen(thread, answered, notOwnReply(activity.Viewer)); open {
+		if len(thread.Comments) == 0 || !gateThreadOpen(thread, answered, reopens, settings, activity.Viewer) {
 			continue
 		}
 		first := thread.Comments[0].CreatedAt
