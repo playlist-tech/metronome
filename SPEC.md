@@ -339,6 +339,11 @@ ref through `itemByRef`.
   does not close the issue. The line always uses the full reference, including when the push repository differs
   from the issue's repository. It is derived from current board state each time the brief is read, so rework
   briefs recompute it; no event records it. Other refs, including legacy `MET-NN` refs, give `null`.
+- Description before push: when a run changes both the code and the PR description, the runner applies the
+  description edit and confirms it before it pushes. Pushing first lets a required AI reviewer read the old
+  description against the new head, and its blocker stays until a new commit replaces that head. The runner pushes
+  the run's commits, so the runner owns the order; a PR opened by `--open-pr` carries its description from
+  creation. See [Submit](docs/runners.md#submit).
 - Before merge, the GitHub poll reads each open slice PR's closing issue references (GraphQL
   `closingIssuesReferences`). When the slice is not the last open one on a GitHub-issue item, its open PR has a
   closing reference to the item's source issue, and at least one other non-dropped sibling slice is neither merged
